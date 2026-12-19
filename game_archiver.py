@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "2026-12-19"
+VERSION = "2026-12-19-mk1"
 
 CONFIG_DIR = os.environ.get("GOGA_CONFIG", "/config")
 STAGING_DIR = os.environ.get("GOGA_STAGING", "/staging")
@@ -2164,6 +2164,10 @@ def render_home(msg=""):
 def render_auth(mode, msg=""):
     err = "<div class=err>" + esc(msg) + "</div>" if msg else ""
     if mode == "setup":
+        cfg = [p for p in folder_problems() if p.startswith("Config folder") or "config folder" in p]
+        if cfg and not msg:
+            err = ("<div class=err>" + esc(cfg[0]) + " Fix the YAML first: if you reinstalled, the /config line "
+                   "should point at your existing config dataset, and your old account will be there.</div>")
         body = ("<h1>Welcome</h1><p class=sub>Create the account you'll use to sign in to this page.</p>" + err +
                 "<form method=post action=setup>"
                 "<label class=field>Username<input type=text name=username required autofocus autocomplete=username></label>"
@@ -2228,6 +2232,34 @@ class Handler(BaseHTTPRequestHandler):
                 + "; HttpOnly; SameSite=Strict" + ("; Secure" if COOKIE_SECURE else ""))
 
     def do_GET(self):
+        self._safely(self._get)
+
+    def do_POST(self):
+        self._safely(self._post)
+
+    def _safely(self, fn):
+        """Never drop the connection: show what went wrong instead of an empty page."""
+        try:
+            fn()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as e:
+            traceback.print_exc()
+            if isinstance(e, PermissionError) or (isinstance(e, OSError) and e.errno in (errno.EACCES, errno.EROFS)):
+                msg = ("Can't save to the config folder (%s). In the app's YAML, the /config line must point at an "
+                       "existing dataset that the apps user can write to." % (e.filename or CONFIG_DIR))
+            else:
+                msg = "Something went wrong: %s" % e
+            log("Page error: " + msg)
+            try:
+                body = page("<main class=auth><div class=card><div class=logo>" + LOGO + "</div><h1>Problem</h1>"
+                            "<div class=err>" + esc(msg) + "</div><p class=foot><a href='./'>Try again</a></p></div></main>",
+                            poll=False)
+                self.send(500, body)
+            except Exception:
+                pass
+
+    def _get(self):
         path = urllib.parse.urlparse(self.path).path
         if path == "/healthz":
             return self.send(200, "ok", "text/plain")
@@ -2252,7 +2284,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, render_home())
         self.send(404, "Not found", "text/plain")
 
-    def do_POST(self):
+    def _post(self):
         origin = self.headers.get("Origin") or self.headers.get("Referer") or ""
         if origin and urllib.parse.urlparse(origin).netloc != self.headers.get("Host"):
             return self.send(403, "Cross-site request refused", "text/plain")

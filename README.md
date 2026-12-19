@@ -6,7 +6,7 @@
 
 **Self-hosted backups of your GOG library as clean 7z files, plus always up-to-date emulators, on TrueNAS or Docker**
 
-![Version](https://img.shields.io/badge/version-2026--12--19-a96cf0)
+![Version](https://img.shields.io/badge/version-2026--12--19%20mk1-a96cf0)
 ![Python](https://img.shields.io/badge/python-3.13%20·%20stdlib%20only-3776AB)
 ![TrueNAS SCALE](https://img.shields.io/badge/TrueNAS%20SCALE-24.10%2B-0095D5)
 ![Docker](https://img.shields.io/badge/docker-ghcr.io%2Fseanwithanai%2Fgame--archiver-2496ED)
@@ -260,6 +260,7 @@ docs/                logo and README screenshots
 
 | Version | Notes |
 |---|---|
+| **2026-12-19 mk1** | **Clear errors instead of a blank page.** If the config folder can't be written to (for example after a reinstall whose YAML points at a folder that doesn't exist yet), the first-visit page now says so before you create an account, and any other page error shows a readable message instead of "didn't send any data". |
 | **2026-12-19** | **Now Game Archiver, with emulators.** Renamed from GOG Automatic Downloader (new image `ghcr.io/seanwithanai/game-archiver`; see **Moving from GOG Automatic Downloader**). New **Emulators** card keeps the newest official builds of Azahar, melonDS, DuckStation, mGBA, Dolphin, Mupen64 (RMG), PCSX2 / ARMSX2, RPCS3 / ARMSX3, shadPS4, KytyPS5, PPSSPP, Eden and RetroArch for Linux, Windows, macOS and Android, each in its own folder, checked daily or with **Check now**. |
 | **2026-12-05 mk5** | **Knows when something's wrong.** The GOG sign-in is checked every 30 minutes and before each sync, with a red banner and a clear **GOG account** message when it has expired. The status card shows the result of the last run. 7z files already in the games folder are recognized and kept if the app's records are lost, so nothing is downloaded twice, and a 7z that changed size on disk is downloaded again. Fixed the oversized icon on the **Open GOG sign-in** button. |
 | **2026-12-05 mk4** | **Install and save-file notes.** Every new 7z includes `README - Install and saves.txt` with the files, install steps for its platform (Linux commands and fallbacks included), DLC steps and the game's save-file locations from PCGamingWiki. **Add notes to existing 7z files** updates older archives without downloading anything again, and a **Re-download** button rebuilds one game from scratch. Linux `.sh` installers are now saved ready to run (previously they needed `chmod +x`). New setting: **Look up save locations**. |
