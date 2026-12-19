@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "2026-12-19-mk1"
+VERSION = "2026-12-19-mk2"
 
 CONFIG_DIR = os.environ.get("GOGA_CONFIG", "/config")
 STAGING_DIR = os.environ.get("GOGA_STAGING", "/staging")
@@ -1025,8 +1025,10 @@ EMU_DIR = os.environ.get("GOGA_EMULATORS", "/emulators")
 EMU_STATE_FILE = os.path.join(CONFIG_DIR, "emulators.json")
 GH_API = os.environ.get("GOGA_GITHUB_API", "https://api.github.com")
 RETROARCH_URL = os.environ.get("GOGA_RETROARCH_URL", "https://buildbot.libretro.com/stable/")
-EMU_PLATFORMS = [("linux", "Linux"), ("windows", "Windows"), ("mac", "macOS"), ("android", "Android")]
-EMU_LABEL = dict(EMU_PLATFORMS)
+EMU_PLATFORMS = [("linux", "Linux"), ("windows", "Windows"), ("mac", "macOS"), ("android", "Android"),
+                 ("android_ds", "Dual")]
+EMU_LABEL = dict(EMU_PLATFORMS, android_ds="Android Dual Screen")  # used in file names and the log
+EMU_DS_MISSING = "No dual-screen build"
 
 
 def _gh(repo, match=None, tag=None, name=None, prefer=None):
@@ -1049,12 +1051,14 @@ EMULATORS = [
         "linux": _gh("azahar-emu/azahar", r"^azahar\.AppImage$"),
         "windows": _gh("azahar-emu/azahar", r"^azahar-windows-msvc-[^-]+\.zip$"),
         "mac": _gh("azahar-emu/azahar", r"^azahar-macos-universal-.*\.zip$"),
-        "android": _gh("azahar-emu/azahar", r"^azahar-android-vanilla-.*\.apk$")}},
+        "android": _gh("azahar-emu/azahar", r"^azahar-android-vanilla-.*\.apk$")},
+     "missing": {"android_ds": "The Android build already uses both screens"}},
     {"id": "melonds", "name": "melonDS", "system": "DS", "sources": {
         "linux": _gh("melonDS-emu/melonDS", r"-appimage-x86_64\.zip$"),
         "windows": _gh("melonDS-emu/melonDS", r"-windows-x86_64\.zip$"),
         "mac": _gh("melonDS-emu/melonDS", r"-macOS-universal\.zip$"),
-        "android": _gh("rafaelvcaetano/melonDS-android", r"\.apk$", name="melonDS Android")}},
+        "android": _gh("rafaelvcaetano/melonDS-android", r"\.apk$", name="melonDS Android"),
+        "android_ds": _gh("SapphireRhodonite/melonDS-android", r"\.apk$", name="WatermelonDS")}},
     {"id": "duckstation", "name": "DuckStation", "system": "PS1", "sources": {
         "linux": _gh("stenzek/duckstation", r"^DuckStation-x64\.AppImage$", tag="latest"),
         "windows": _gh("stenzek/duckstation", r"^duckstation-windows-x64-release\.zip$", tag="latest"),
@@ -1104,7 +1108,14 @@ EMULATORS = [
         "linux": _gh("eden-emulator/Releases", None),
         "windows": _gh("eden-emulator/Releases", None),
         "mac": _gh("eden-emulator/Releases", None),
-        "android": _gh("eden-emulator/Releases", None)}},
+        "android": _gh("eden-emulator/Releases", None),
+        "android_ds": _gh("igawa6/eden-duo", r"\.apk$", name="Eden Duo")}},
+    {"id": "cemu", "name": "Cemu", "system": "Wii U", "sources": {
+        "linux": _gh("cemu-project/Cemu", None),
+        "windows": _gh("cemu-project/Cemu", None),
+        "mac": _gh("cemu-project/Cemu", None),
+        "android": _gh("SSimco/Cemu", r"\.apk$", name="Cemu Android"),
+        "android_ds": _gh("SapphireRhodonite/Cemu", r"\.apk$", prefer=r"(?i)dual")}},
     {"id": "retroarch", "name": "RetroArch", "system": "Multi-system", "sources": {
         "linux": {"type": "retroarch", "paths": ["linux/x86_64/RetroArch.7z"]},
         "windows": {"type": "retroarch", "paths": ["windows/x86_64/RetroArch.7z"]},
@@ -1113,6 +1124,8 @@ EMULATORS = [
         "android": {"type": "retroarch", "paths": ["android/RetroArch_aarch64.apk", "android/RetroArch.apk"]}}},
 ]
 EMU_BY_ID = {e["id"]: e for e in EMULATORS}
+# Offered but not ticked until chosen (Cemu was added for its dual-screen build).
+EMU_DEFAULT_OFF = {"cemu:linux", "cemu:windows", "cemu:mac", "cemu:android"}
 
 # Used when an emulator doesn't name its files predictably: skip symbols, sources and other CPU types.
 _SKIP = re.compile(r"(?i)(symbols|debug|\.pdb|sha\d*sum|\.sha\d+$|\.sig$|\.asc$|\.zsync$|source|\.aab$|\.flatpak$|\.dockerimage$|libretro)")
@@ -1126,6 +1139,7 @@ _BADARCH = {"linux": r"(?i)(aarch64|arm64|armhf|armv7)", "windows": r"(?i)(arm64
 
 def pick_asset(assets, plat, match=None, prefer=None):
     """Choose this platform's file from a release's assets (list of dicts with 'name')."""
+    plat = "android" if plat == "android_ds" else plat
     best, best_score = None, -99
     for a in assets:
         n = a["name"]
@@ -1249,8 +1263,17 @@ def emu_selection(settings):
     """{emulator id: [platforms]}; defaults to every platform each emulator offers."""
     sel = settings.get("emulators")
     if sel is None:
-        return {e["id"]: list(e["sources"]) for e in EMULATORS}
-    return {k: [p for p in v if p in EMU_BY_ID.get(k, {}).get("sources", {})] for k, v in sel.items() if k in EMU_BY_ID}
+        return {e["id"]: [p for p in e["sources"] if "%s:%s" % (e["id"], p) not in EMU_DEFAULT_OFF] for e in EMULATORS}
+    # Builds added in a later version than the saved choices start switched on (except EMU_DEFAULT_OFF).
+    known = set(settings.get("emu_known") or [])
+    if not known:  # saved before this list existed: the dual-screen builds are the new ones
+        known = {"%s:%s" % (e["id"], p) for e in EMULATORS for p in e["sources"] if p != "android_ds"}
+    known |= EMU_DEFAULT_OFF
+    out = {}
+    for e in EMULATORS:
+        chosen = sel.get(e["id"], [])
+        out[e["id"]] = [p for p in e["sources"] if p in chosen or "%s:%s" % (e["id"], p) not in known]
+    return out
 
 
 def emu_folder_ready():
@@ -1818,11 +1841,11 @@ input.tg:focus-visible{box-shadow:0 0 0 3px var(--accsoft)}
 .emus{display:grid;margin-top:8px}
 .emu{display:grid;grid-template-columns:170px minmax(0,1fr);gap:12px;align-items:center;padding:10px 2px;border-top:1px solid var(--line)}
 .emut b{display:block}.emut small{color:var(--dim);font-size:12.5px}
-.eps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.eps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
 .ep{display:flex;flex-direction:column;gap:1px;padding:7px 9px;border:1px solid var(--line);border-radius:10px;background:var(--card2);cursor:pointer;min-width:0;position:relative}
 .ep input{position:absolute;top:8px;right:8px;accent-color:var(--acc);width:15px;height:15px;margin:0}
 .ep.on{border-color:color-mix(in srgb,var(--acc) 45%,var(--line));background:var(--accsoft)}
-.ep .epn{font-weight:600;font-size:13px}
+.ep .epn{font-weight:600;font-size:13px;padding-right:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ep small{font-size:11.5px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:16px}
 .ep small.bad{color:var(--bad)}
 .ep.off{opacity:.5;cursor:default;border-style:dashed}
@@ -2034,7 +2057,7 @@ def render_home(msg=""):
         cells = []
         for plat, label in EMU_PLATFORMS:
             if plat not in e["sources"]:
-                why = (e.get("missing") or {}).get(plat, "Not available")
+                why = (e.get("missing") or {}).get(plat, EMU_DS_MISSING if plat == "android_ds" else "Not available")
                 cells.append("<div class='ep off' title='" + esc(why) + "'><span class=epn>" + label + "</span>"
                              "<small>" + esc(why.split(" (")[0]) + "</small></div>")
                 continue
@@ -2049,7 +2072,8 @@ def render_home(msg=""):
             else:
                 info = "<small class=dim>" + ("not downloaded yet" if on else "off") + "</small>"
             who = e["sources"][plat].get("name")
-            cells.append("<label class='ep" + (" on" if on else "") + "'><input type=checkbox name='e_" + e["id"] + "_" + plat + "'"
+            tip = " title='Android dual-screen build (AYN Thor and similar)'" if plat == "android_ds" else ""
+            cells.append("<label class='ep" + (" on" if on else "") + "'" + tip + "><input type=checkbox name='e_" + e["id"] + "_" + plat + "'"
                          + (" checked" if on else "") + "><span class=epn>" + label + "</span>"
                          + ("<small class=dim>" + esc(who) + "</small>" if who and who not in e["name"].split(" / ")[:1] else "")
                          + info + "</label>")
@@ -2345,6 +2369,7 @@ class Handler(BaseHTTPRequestHandler):
                 s["emulators_enabled"] = "emulators_enabled" in form
                 s["emu_keep_previous"] = "emu_keep_previous" in form
                 s["emulators"] = {e["id"]: [p for p in e["sources"] if ("e_%s_%s" % (e["id"], p)) in form] for e in EMULATORS}
+                s["emu_known"] = sorted("%s:%s" % (e["id"], p) for e in EMULATORS for p in e["sources"])
                 save_json(SETTINGS_FILE, s)
                 log("Emulator choices saved")
             elif path == "/add-notes":
