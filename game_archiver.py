@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "2026-12-19-mk2"
+VERSION = "2026-12-19-mk3"
 
 CONFIG_DIR = os.environ.get("GOGA_CONFIG", "/config")
 STAGING_DIR = os.environ.get("GOGA_STAGING", "/staging")
@@ -1031,8 +1031,18 @@ EMU_LABEL = dict(EMU_PLATFORMS, android_ds="Android Dual Screen")  # used in fil
 EMU_DS_MISSING = "No dual-screen build"
 
 
-def _gh(repo, match=None, tag=None, name=None, prefer=None):
-    return {"type": "gh", "repo": repo, "match": match, "tag": tag, "name": name, "prefer": prefer}
+def _gh(repo, match=None, tag=None, name=None, prefer=None, api=None, host="github.com"):
+    """A GitHub release, or a Forgejo/Gitea one (same API shape) when api and host are given."""
+    return {"type": "gh", "repo": repo, "match": match, "tag": tag, "name": name, "prefer": prefer,
+            "api": api, "host": host}
+
+
+EDEN_API = os.environ.get("GOGA_EDEN_API", "https://git.eden-emu.dev/api/v1")
+
+
+def _eden(match):
+    # Eden's GitHub releases were taken down (HTTP 451); official builds now come from its own Forgejo server.
+    return _gh("eden-emu/eden", match, api=EDEN_API, host="git.eden-emu.dev")
 
 
 def _page(url, pattern, name=None):
@@ -1105,10 +1115,10 @@ EMULATORS = [
         "mac": _page(_PPSSPP, _PF + r"PPSSPP_macOS\.dmg"),
         "android": _page(_PPSSPP, _PF + r"ppsspp\.apk")}},
     {"id": "eden", "name": "Eden", "system": "Switch", "sources": {
-        "linux": _gh("eden-emulator/Releases", None),
-        "windows": _gh("eden-emulator/Releases", None),
-        "mac": _gh("eden-emulator/Releases", None),
-        "android": _gh("eden-emulator/Releases", None),
+        "linux": _eden(r"^Eden-Linux-v[\d.]+-amd64-gcc-standard\.AppImage$"),
+        "windows": _eden(r"^Eden-Windows-v[\d.]+-amd64-msvc-standard\.zip$"),
+        "mac": _eden(r"^Eden-macOS-.*\.dmg$"),
+        "android": _eden(r"^Eden-Android-v[\d.]+-standard\.apk$"),
         "android_ds": _gh("igawa6/eden-duo", r"\.apk$", name="Eden Duo")}},
     {"id": "cemu", "name": "Cemu", "system": "Wii U", "sources": {
         "linux": _gh("cemu-project/Cemu", None),
@@ -1184,13 +1194,17 @@ def resolve_source(src, plat):
     t = src["type"]
     if t == "gh":
         path = "/repos/%s/releases/%s" % (src["repo"], ("tags/" + src["tag"]) if src.get("tag") else "latest")
+        host = src.get("host") or "github.com"
         try:
-            rel = http_json(GH_API + path, retries=2)
+            rel = http_json((src.get("api") or GH_API) + path, retries=2)
         except urllib.error.HTTPError as e:
             if e.code in (403, 429):
-                raise RuntimeError("GitHub is limiting requests right now; it will retry next time")
+                raise RuntimeError("%s is limiting requests right now; it will retry next time" % host)
             if e.code == 404:
-                raise RuntimeError("no releases found at github.com/%s" % src["repo"])
+                raise RuntimeError("no releases found at %s/%s" % (host, src["repo"]))
+            if e.code == 451:
+                raise RuntimeError("%s/%s was taken down (HTTP 451); the project has moved its downloads"
+                                   % (host, src["repo"]))
             raise
         a = pick_asset(rel.get("assets") or [], plat, src.get("match"), src.get("prefer"))
         if not a:
@@ -1211,7 +1225,7 @@ def resolve_source(src, plat):
                 "filename": urllib.parse.unquote(url.rsplit("/", 1)[-1]), "size": 0}
     if t == "retroarch":
         listing = http_text(RETROARCH_URL)
-        versions = sorted({tuple(int(x) for x in v.split(".")) for v in re.findall(r'href="(\d+\.\d+\.\d+)/"', listing)})
+        versions = sorted({tuple(int(x) for x in v.split(".")) for v in re.findall(r'href=["\'][^"\']*?(\d+\.\d+\.\d+)/["\']', listing)})
         if not versions:
             raise RuntimeError("couldn't read RetroArch's version list")
         ver = ".".join(str(x) for x in versions[-1])
@@ -1221,6 +1235,14 @@ def resolve_source(src, plat):
                 return {"version": ver, "url": url, "filename": p.rsplit("/", 1)[-1], "size": 0}
         return None
     raise RuntimeError("unknown source type " + t)
+
+
+def try_chmod(path, mode):
+    """chmod if the folder allows it. ACL-managed shares refuse it; their inherited ACL then decides."""
+    try:
+        os.chmod(path, mode)
+    except PermissionError:
+        pass
 
 
 def http_text(url):
@@ -1325,13 +1347,13 @@ def update_emulator(e, plat, settings):
     shutil.rmtree(work, ignore_errors=True)
     try:
         path = download({"url": info["url"], "name": info["filename"], "os": plat}, work)
-        if path.lower().endswith(".appimage"):
-            os.chmod(path, 0o755)
         os.makedirs(folder, exist_ok=True)
         tmp = final + ".partial"
-        shutil.move(path, tmp)
+        # Plain copy, no permission copying: SMB datasets with ACLs refuse chmod ("Operation not permitted").
+        shutil.copyfile(path, tmp)
+        os.remove(path)
         if path.lower().endswith(".appimage"):
-            os.chmod(tmp, 0o755)
+            try_chmod(tmp, 0o755)
         if os.path.exists(final) and settings.get("emu_keep_previous"):
             _emu_to_previous(folder, final, EMU_LABEL[plat])
         os.replace(tmp, final)
