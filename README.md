@@ -1,15 +1,15 @@
 <div align="center">
 
-<img src="docs/logo.svg" width="72" height="72" alt="GOG Automatic Downloader logo">
+<img src="docs/logo.svg" width="72" height="72" alt="Game Archiver logo">
 
-# GOG Automatic Downloader
+# Game Archiver
 
-**Automatic, self-hosted backups of your GOG library as clean 7z files, on TrueNAS or Docker**
+**Self-hosted backups of your GOG library as clean 7z files, plus always up-to-date emulators, on TrueNAS or Docker**
 
-![Version](https://img.shields.io/badge/version-2026--12--05%20mk5-a96cf0)
+![Version](https://img.shields.io/badge/version-2026--12--19-a96cf0)
 ![Python](https://img.shields.io/badge/python-3.13%20·%20stdlib%20only-3776AB)
 ![TrueNAS SCALE](https://img.shields.io/badge/TrueNAS%20SCALE-24.10%2B-0095D5)
-![Docker](https://img.shields.io/badge/docker-ghcr.io%2Fseanwithanai%2Fgog--automatic--downloader-2496ED)
+![Docker](https://img.shields.io/badge/docker-ghcr.io%2Fseanwithanai%2Fgame--archiver-2496ED)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-16a34a)
 
 *by SeanwithanAI*
@@ -22,7 +22,9 @@
 
 ## Overview
 
-GOG Automatic Downloader signs in to your GOG account, downloads the offline installers for every game you own, and packs each one into a 7z file named after the game and its release year:
+Game Archiver does two jobs.
+
+**GOG games.** It signs in to your GOG account, downloads the offline installers for every game you own, and packs each one into a 7z file named after the game and its release year:
 
 ```
 The Witcher 3 - Wild Hunt (2015).7z          Windows
@@ -31,9 +33,18 @@ The Witcher 3 - Wild Hunt (2015) macOS.7z    macOS
 The Witcher 3 - Wild Hunt (2015) Extras.7z   soundtracks, manuals, wallpapers…
 ```
 
-It runs every day on its own and only downloads again when GOG adds a game to your library or updates one. Everything is managed from a small web page, so after installing you never need a terminal.
+**Emulators.** It keeps the newest official builds of the emulators you pick, for Linux, Windows, macOS and Android, in their own folder:
 
-It's a single Python file using only the Python standard library, plus 7-Zip. It ships as a ready-made image, `ghcr.io/seanwithanai/gog-automatic-downloader`, rebuilt automatically with every release, so there's nothing to build and updates are one click.
+```
+Emulators/Dolphin (GameCube, Wii)/Dolphin 2609b Linux.AppImage
+Emulators/Dolphin (GameCube, Wii)/Dolphin 2609b Android.apk
+Emulators/PCSX2 - ARMSX2 (PS2)/PCSX2 2.8.2 Windows.7z
+Emulators/PCSX2 - ARMSX2 (PS2)/ARMSX2 2.9.7 Android.apk
+```
+
+Both run every day on their own and only download what's new. Everything is managed from a small web page, so after installing you never need a terminal.
+
+It's a single Python file using only the Python standard library, plus 7-Zip. It ships as a ready-made image, `ghcr.io/seanwithanai/game-archiver`, rebuilt automatically with every release, so there's nothing to build and updates are one click.
 
 ## Screenshots
 
@@ -44,6 +55,8 @@ It's a single Python file using only the Python standard library, plus 7-Zip. It
 <sub>Screenshots use example data.</sub>
 
 ## Features
+
+### GOG games
 
 - **Clean names.** `Title (Year).7z` for Windows; other platforms add `Linux` or `macOS` after the year. Characters Windows and SMB shares don't allow (`:` `?` `"` …) are swapped or dropped, and ™ and ® are removed.
 - **Every platform you want.** Windows, Linux and macOS each get their own 7z. Turn each one on or off.
@@ -66,6 +79,35 @@ It's a single Python file using only the Python standard library, plus 7-Zip. It
   - **Disk full mid-download?** The sync stops and every partial file is deleted.
   - **No leftovers.** Half-downloaded files and half-made 7z files are removed after a failure, a stop, a crash or a restart. A 7z only appears under its real name once it's complete.
   - **Every 7z is checked** after packing. A damaged one is deleted and retried next sync (can be turned off for speed).
+### Emulators
+
+- **13 emulators, 4 platforms.** Tick the ones you want, per platform:
+
+  | Emulator | System | Linux | Windows | macOS | Android |
+  |---|---|:-:|:-:|:-:|:-:|
+  | Azahar | 3DS | ✓ | ✓ | ✓ | ✓ |
+  | melonDS | DS | ✓ | ✓ | ✓ | ✓ (melonDS Android) |
+  | DuckStation | PS1 | ✓ | ✓ | ✓ | Play Store only |
+  | mGBA | GBA, GB, GBC | ✓ | ✓ | ✓ | – |
+  | Dolphin | GameCube, Wii | ✓ | ✓ | ✓ | ✓ |
+  | Mupen64 (RMG) | N64 | ✓ | ✓ | – | Play Store only |
+  | PCSX2 / ARMSX2 | PS2 | ✓ PCSX2 | ✓ PCSX2 | ✓ PCSX2 | ✓ ARMSX2 |
+  | RPCS3 / ARMSX3 | PS3 | ✓ RPCS3 | ✓ RPCS3 | ✓ RPCS3 | ✓ ARMSX3 |
+  | shadPS4 | PS4 | ✓ | ✓ | ✓ | – |
+  | KytyPS5 | PS5 | ✓ | ✓ | when published | – |
+  | PPSSPP | PSP | ✓ | ✓ | ✓ | ✓ |
+  | Eden | Switch | ✓ | ✓ | ✓ (experimental) | ✓ |
+  | RetroArch | Multi-system | ✓ | ✓ | ✓ | ✓ |
+
+  Where there's no official direct download (–), RetroArch's cores usually cover that system.
+- **Official sources only.** Builds come straight from each project's GitHub releases or website (dolphin-emu.org, ppsspp.org, buildbot.libretro.com). Release builds, not nightlies, except DuckStation, whose rolling release is its official download.
+- **Clean names, one folder each.** `Name Version Platform.ext`, so you can see what you have at a glance. Linux AppImages are saved ready to run.
+- **Only the latest kept.** A new version replaces the old one once it's fully downloaded. Turn on **Keep last old version** to keep one previous copy per platform in `_Previous`.
+- **Same safety checks as the games:** room check and free-space reserve, nothing half-downloaded left behind, and a clear message if the emulators folder isn't connected or writable.
+- **Checked daily** right after the game sync (even if the GOG sign-in has expired), or with **Check now**.
+
+### Everything else
+
 - **Its own sign-in.** The first visit asks you to create a username and password; after that the page needs a sign-in, which lasts 30 days per device. Change the username or password any time from **Account**.
 - **Modern dashboard.** Live status and progress, library stats, search and filters (Archived / Pending / Errors), toggle switches, and automatic light and dark mode. Works on phones, tablets and desktops.
 
@@ -79,46 +121,58 @@ Create these datasets with the **Apps** dataset preset:
 
 | Dataset | Holds |
 |---|---|
-| `Storage/Configs/GOG-Automatic-Downloader/config` | Settings, your GOG sign-in and the log. **Snapshot this one.** |
-| `Storage/Configs/GOG-Automatic-Downloader/staging` | Temporary downloads, one game at a time |
-| `Storage/Games/GOG` | The finished 7z files |
+| `Storage/Configs/Game-Archiver/config` | Settings, your sign-ins and the log. **Snapshot this one.** |
+| `Storage/Configs/Game-Archiver/staging` | Temporary downloads, one at a time |
+| `Storage/Games/PC` | The finished 7z files |
+| `Storage/Games/Emulators` | Emulator downloads (optional) |
 
-If you want to browse `Games/GOG` from other computers, give it the **SMB** preset instead and add the **apps** user with **Modify** permission in its ACL.
+If you want to browse the games and emulators from other computers, give those datasets (or the share they're in) the **SMB** preset instead and add the **apps** user with **Modify** permission in the ACL.
 
-1. **Install the app.** Go to **Apps → Discover Apps → ⋮ → Install via YAML**, name it `gog-automatic-downloader`, and paste [`truenas-app.yaml`](truenas-app.yaml). Change the dataset paths if yours differ.
+1. **Install the app.** Go to **Apps → Discover Apps → ⋮ → Install via YAML**, name it `game-archiver`, and paste [`truenas-app.yaml`](truenas-app.yaml). Change the dataset paths if yours differ.
 2. **Open it and create your account.** Go to `http://<truenas-ip>:8765`. The first visit asks for a username and password (at least 8 characters); you'll use them to sign in from then on. Do this right after installing, since until an account exists anyone on your network who opens the page could create it.
 3. **Sign in to GOG.** Click **Open GOG sign-in** and sign in. You'll land on a mostly blank GOG page. Copy its full address (it contains `code=`), paste it into the box, and click **Finish sign-in**. Do this right away, because the code expires within minutes.
 4. **Choose your settings** and click **Sync now**.
+5. **Pick your emulators** in the **Emulators** card, click **Save emulator choices**, then **Check now**.
 
 The first sync downloads your whole library, so it can take hours or days. After that, each daily run only fetches what's new or updated.
 
-**If it won't start:** check **Apps → gog-automatic-downloader → Logs**. "Permission denied" means the `apps` user can't write to a dataset. Fix it with **Datasets → Edit Permissions**.
+**If it won't start:** check **Apps → game-archiver → Logs**. "Permission denied" means the `apps` user can't write to a dataset. Fix it with **Datasets → Edit Permissions**.
 
 ### Docker (any Linux PC, Raspberry Pi, NAS…)
 
-1. Make a folder (for example `~/gog-downloader`) and save [`docker-compose.yml`](docker-compose.yml) in it.
+1. Make a folder (for example `~/game-archiver`) and save [`docker-compose.yml`](docker-compose.yml) in it.
 2. Run:
    ```sh
-   mkdir games && sudo chown 568:568 games
+   mkdir -p games emulators && sudo chown 568:568 games emulators
    docker compose up -d
    ```
 3. Open `http://<this-computer's-ip>:8765`, create your account, and follow steps 3–4 above.
 
 This works on regular PCs (amd64) and on Raspberry Pi / ARM (arm64).
 
+### Moving from GOG Automatic Downloader
+
+Game Archiver is the same app under a new name, so nothing has to be downloaded again.
+
+1. **Apps → Installed → gog-automatic-downloader → Stop.**
+2. **Apps → Discover Apps → ⋮ → Install via YAML**, name it `game-archiver`, and paste [`truenas-app.yaml`](truenas-app.yaml), with the **config** and **staging** lines pointing at your existing `GOG-Automatic-Downloader` datasets and the games line at your existing games folder. Add the emulators line for your emulators folder.
+3. Open the page: your account, GOG sign-in, settings and library are all there. Then delete the old `gog-automatic-downloader` app (**Delete** keeps your datasets).
+
+The old image (`gog-automatic-downloader`) no longer gets updates.
+
 ### Without Docker
 
 You need Python 3.9 or newer and `7z` on the PATH:
 
 ```sh
-GOGA_CONFIG=./config GOGA_STAGING=./staging GOGA_ARCHIVE=/path/to/games python3 gog_archiver.py
+GOGA_CONFIG=./config GOGA_STAGING=./staging GOGA_ARCHIVE=/path/to/games GOGA_EMULATORS=/path/to/emulators python3 game_archiver.py
 ```
 
 ## Updating
 
 Every release is published as a new image. Your settings, sign-in and 7z files live outside the image, so updates never touch them.
 
-**TrueNAS:** when a release is out, **Apps → Installed** shows **Update available** on `gog-automatic-downloader`. Click the app, then **Update**. The new version appears next to the name at the top of the page. If the badge doesn't appear, make sure **Apps → Configuration → Settings → Check for docker image updates** is on. TrueNAS only checks every so often, so to update right away go to **Apps → Configuration → Manage Container Images → Pull Image**, enter `ghcr.io/seanwithanai/gog-automatic-downloader` with tag `latest`, then **Stop** and **Start** the app.
+**TrueNAS:** when a release is out, **Apps → Installed** shows **Update available** on `game-archiver`. Click the app, then **Update**. The new version appears next to the name at the top of the page. If the badge doesn't appear, make sure **Apps → Configuration → Settings → Check for docker image updates** is on. TrueNAS only checks every so often, so to update right away go to **Apps → Configuration → Manage Container Images → Pull Image**, enter `ghcr.io/seanwithanai/game-archiver` with tag `latest`, then **Stop** and **Start** the app.
 
 **Docker, by hand:** in the folder with `docker-compose.yml`, run:
 
@@ -128,7 +182,7 @@ docker compose pull && docker compose up -d
 
 **Docker, automatically:** remove the `#` in front of the `watchtower` section in `docker-compose.yml` and run `docker compose up -d` again.
 
-**Pinning or rolling back:** each release is also tagged with its version, for example `ghcr.io/seanwithanai/gog-automatic-downloader:2026-12-05`. Use that tag instead of `latest` to stay on one version.
+**Pinning or rolling back:** each release is also tagged with its version, for example `ghcr.io/seanwithanai/game-archiver:2026-12-19`. Use that tag instead of `latest` to stay on one version.
 
 ## Configuration
 
@@ -138,10 +192,11 @@ Set these in the `environment:` section of `truenas-app.yaml` or `docker-compose
 |---|---|---|
 | `TZ` | UTC | Time zone; the daily sync runs at the chosen hour in this zone |
 | `GOGA_RESET_LOGIN` | *(empty)* | Forgot the password? Set any new value (for example today's date) and restart: the web account is removed and the page asks you to create a new one. Each value works once, so leaving it in the YAML is harmless. Settings, GOG sign-in and 7z files are kept. |
+| `GOGA_EMULATORS` | /emulators | Emulators folder inside the container (only change it when running without Docker) |
 | `GOGA_COOKIE_SECURE` | 0 | Set to `1` when the page is served over HTTPS |
 | `GOGA_PORT` | 8765 | Port inside the container |
 
-Everything else (platforms, DLC, extras, language, keeping old versions, schedule, the free-space reserve and the 7z check) is set on the web page.
+Everything else (platforms, DLC, extras, language, keeping old versions, schedule, the free-space reserve, the 7z check and which emulators to keep) is set on the web page. The settings names start with `GOGA_` for compatibility with GOG Automatic Downloader.
 
 ## How it works
 
@@ -154,17 +209,19 @@ Everything else (platforms, DLC, extras, language, keeping old versions, schedul
 
 The year comes from the release date on GOG's store page, or from the game's own details if the store has none.
 
+**Emulators:** for each emulator and platform you picked, the app asks the project's official release page for its newest release, picks that platform's file (skipping debug symbols, source code and other CPU types), compares the version with the one it saved last time, and downloads it only if it's new. The download goes through `staging` and appears under its real name only once it's complete.
+
 ## Security and privacy
 
 - **Your GOG password never passes through the app.** You sign in on GOG's own page, using the same sign-in flow as GOG Galaxy and the other open-source downloaders. The app keeps only a renewable token, in `config/token.json` (readable only by the app).
 - **The token goes only to GOG's API servers.** Download redirects are followed by hand, so the token is never sent to the download CDN.
 - **The web page** has its own account. Passwords are stored only as scrypt hashes, and sign-ins as hashed random tokens, so even a copy of `config/auth.json` can't be used to sign in. Sign-in cookies are `HttpOnly` and `SameSite=Strict`, five wrong passwords lock that device out for 15 minutes, and requests from other sites are refused.
-- **No telemetry.** The app talks only to GOG, and to PCGamingWiki to look up save locations (it sends only the game's GOG ID). Turn off **Look up save locations** in **Settings** to keep it to GOG only.
+- **No telemetry.** The app talks only to GOG, to PCGamingWiki to look up save locations (it sends only the game's GOG ID; turn off **Look up save locations** in **Settings** to skip it), and, for emulators, to GitHub and the official emulator sites to check for and download new versions. Nothing about you is sent.
 - **Keep it on your LAN.** Don't forward port 8765 to the internet; use a VPN such as Tailscale to reach it from away.
 
 ## Backups
 
-Snapshot the **`config`** dataset: it holds your settings, the web account, the GOG sign-in and the fingerprints that let the app skip unchanged games. If you lose it, sign in again; the next sync re-downloads every game once to rebuild the fingerprints. **`staging`** never needs a backup.
+Snapshot the **`config`** dataset: it holds your settings, the web account, the GOG sign-in, your emulator choices and the fingerprints that let the app skip unchanged games. If you lose it, create the account and sign in again; 7z files and emulators already in their folders are recognized and kept. **`staging`** never needs a backup.
 
 ## Troubleshooting
 
@@ -174,6 +231,9 @@ Snapshot the **`config`** dataset: it holds your settings, the web account, the 
 | A game says **Not enough space … Skipped** | Free up space, or lower **Always leave … GB free** in **Settings**. It's retried on the next sync. |
 | Log says **STOPPED: disk full** | A disk filled up mid-download. Partial files were removed. Free up space and sync again. |
 | A game says **failed its check** | The new 7z was damaged, so it was deleted. It's retried next sync; if it keeps happening, check the pool's health in **Storage**. |
+| **Emulators folder not set up** on the Emulators card | Add `"/mnt/<pool>/<your folder>:/emulators"` under `volumes:` in the app's YAML (**Edit**, then **Save**). |
+| An emulator shows a red error | Hover it to see why. **GitHub is limiting requests** fixes itself by the next check. **No releases found** means the project moved; open an issue. |
+| An emulator says **No build this release** | That project didn't publish a file for that platform in its newest release. It's picked up automatically when it does. |
 | A Linux `.sh` installer says **Permission denied** | Run `chmod +x "<installer>.sh"` first, or start it with `bash "<installer>.sh"`. The game's `README - Install and saves.txt` has the exact commands, plus how to unpack the game without the installer. |
 | Forgot the page's username or password | **Edit** the app, add `GOGA_RESET_LOGIN: "<today's date>"` under `environment:`, **Save**, then open the page and create a new account. Nothing else is lost. |
 | Red **GOG sign-in expired** banner | GOG ended the saved sign-in (password change, signed out everywhere, or it simply expired). Sign in again under **GOG account**. Nothing else is lost. |
@@ -183,12 +243,12 @@ Snapshot the **`config`** dataset: it holds your settings, the web account, the 
 | A game shows a red error | Click **Sync** on that game's row to retry just that game. |
 | The year is wrong | Type the right year in the Library table and click **Set**. |
 | No **Update available** badge after a release | Turn on **Apps → Configuration → Settings → Check for docker image updates**, or pull the image by hand (see [Updating](#updating)). |
-| Install or update says it **can't pull** the image | TrueNAS can't reach the internet (check network and DNS), or the image was made private: **GitHub → Packages → gog-automatic-downloader → Package settings → Change visibility → Public**. |
+| Install or update says it **can't pull** the image | TrueNAS can't reach the internet (check network and DNS), or the image was made private: **GitHub → Packages → game-archiver → Package settings → Change visibility → Public**. |
 
 ## Project structure
 
 ```
-gog_archiver.py      the whole app: web page, GOG sign-in, downloads, 7z packing, scheduler
+game_archiver.py     the whole app: web page, GOG sign-in, downloads, 7z packing, emulators, scheduler
 truenas-app.yaml     TrueNAS "Install via YAML" definition
 docker-compose.yml   Docker setup (with optional automatic updates)
 Dockerfile           how the image is built
@@ -200,6 +260,7 @@ docs/                logo and README screenshots
 
 | Version | Notes |
 |---|---|
+| **2026-12-19** | **Now Game Archiver, with emulators.** Renamed from GOG Automatic Downloader (new image `ghcr.io/seanwithanai/game-archiver`; see **Moving from GOG Automatic Downloader**). New **Emulators** card keeps the newest official builds of Azahar, melonDS, DuckStation, mGBA, Dolphin, Mupen64 (RMG), PCSX2 / ARMSX2, RPCS3 / ARMSX3, shadPS4, KytyPS5, PPSSPP, Eden and RetroArch for Linux, Windows, macOS and Android, each in its own folder, checked daily or with **Check now**. |
 | **2026-12-05 mk5** | **Knows when something's wrong.** The GOG sign-in is checked every 30 minutes and before each sync, with a red banner and a clear **GOG account** message when it has expired. The status card shows the result of the last run. 7z files already in the games folder are recognized and kept if the app's records are lost, so nothing is downloaded twice, and a 7z that changed size on disk is downloaded again. Fixed the oversized icon on the **Open GOG sign-in** button. |
 | **2026-12-05 mk4** | **Install and save-file notes.** Every new 7z includes `README - Install and saves.txt` with the files, install steps for its platform (Linux commands and fallbacks included), DLC steps and the game's save-file locations from PCGamingWiki. **Add notes to existing 7z files** updates older archives without downloading anything again, and a **Re-download** button rebuilds one game from scratch. Linux `.sh` installers are now saved ready to run (previously they needed `chmod +x`). New setting: **Look up save locations**. |
 | **2026-12-05 mk3** | **New look.** Redesigned dashboard: a top bar with live status, a status card with progress and stats (games, 7z files, archived size, free space), a searchable library with filters for Archived, Pending and Errors, settings with toggle switches, and a refreshed sign-in page. Follows your device's light or dark mode, and is laid out for phones. The page refreshes itself when a sync finishes. |
@@ -209,4 +270,4 @@ docs/                logo and README screenshots
 
 ---
 
-<div align="center"><sub>GOG Automatic Downloader · by SeanwithanAI</sub></div>
+<div align="center"><sub>Game Archiver · by SeanwithanAI</sub></div>

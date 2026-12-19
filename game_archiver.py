@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GOG Automatic Downloader - downloads your GOG library and packs each game into a clean 7z.
+"""Game Archiver - downloads your GOG library into clean 7z files and keeps your emulators up to date.
 
 Naming:  <Title> (<Year>).7z            Windows build
          <Title> (<Year>) Linux.7z      Linux build
@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "2026-12-05-mk5"
+VERSION = "2026-12-19"
 
 CONFIG_DIR = os.environ.get("GOGA_CONFIG", "/config")
 STAGING_DIR = os.environ.get("GOGA_STAGING", "/staging")
@@ -54,7 +54,7 @@ LOGIN_URL = AUTH + "/auth?" + urllib.parse.urlencode({
     "client_id": CLIENT_ID, "redirect_uri": REDIRECT_URI,
     "response_type": "code", "layout": "client2"})
 
-UA = "GOG-Automatic-Downloader/" + VERSION
+UA = "Game-Archiver/" + VERSION
 PLATFORMS = [("windows", "Windows", ""), ("linux", "Linux", " Linux"), ("mac", "macOS", " macOS")]
 SUFFIX = {k: s for k, _, s in PLATFORMS}
 SUFFIX["extras"] = " Extras"
@@ -77,7 +77,7 @@ DEFAULT_SETTINGS = {
 SETTINGS_FILE = os.path.join(CONFIG_DIR, "settings.json")
 STATE_FILE = os.path.join(CONFIG_DIR, "state.json")
 TOKEN_FILE = os.path.join(CONFIG_DIR, "token.json")
-LOG_FILE = os.path.join(CONFIG_DIR, "gog-archiver.log")
+LOG_FILE = os.path.join(CONFIG_DIR, "game-archiver.log")
 AUTH_FILE = os.path.join(CONFIG_DIR, "auth.json")
 
 file_lock = threading.RLock()
@@ -712,6 +712,15 @@ def clean_leftovers():
                         removed += 1
                     except OSError:
                         pass
+    if os.path.isdir(EMU_DIR):
+        for root, _, files in os.walk(EMU_DIR):
+            for name in files:
+                if name.endswith(".partial") or name == ".gad-write-test":
+                    try:
+                        os.remove(os.path.join(root, name))
+                        removed += 1
+                    except OSError:
+                        pass
     if removed:
         log("Cleaned up %d leftover item(s) from an interrupted run" % removed)
 
@@ -845,7 +854,7 @@ def notes_text(title, year, key, gid, relpaths, versions, saves):
     name = clean_title(title) + (" (" + str(year) + ")" if year else "")
     line = "=" * 64
     out = [name + " - " + LABEL.get(key, key), line,
-           "Downloaded from GOG on " + datetime.now().strftime("%Y-%m-%d") + " by GOG Automatic Downloader."]
+           "Downloaded from GOG on " + datetime.now().strftime("%Y-%m-%d") + " by Game Archiver."]
     if versions:
         out.append("Installer version: " + ", ".join(sorted(set(v for v in versions if v))))
     out += ["", "FILES IN THIS ARCHIVE", _pretty_list([p for p in rel if p != NOTES_NAME]), ""]
@@ -1009,6 +1018,427 @@ def run_add_notes():
             pass
         status.update(state="idle", game="", file="", done=0, total=0)
         sync_lock.release()
+
+
+# ----------------------------------------------------------------- emulators
+EMU_DIR = os.environ.get("GOGA_EMULATORS", "/emulators")
+EMU_STATE_FILE = os.path.join(CONFIG_DIR, "emulators.json")
+GH_API = os.environ.get("GOGA_GITHUB_API", "https://api.github.com")
+RETROARCH_URL = os.environ.get("GOGA_RETROARCH_URL", "https://buildbot.libretro.com/stable/")
+EMU_PLATFORMS = [("linux", "Linux"), ("windows", "Windows"), ("mac", "macOS"), ("android", "Android")]
+EMU_LABEL = dict(EMU_PLATFORMS)
+
+
+def _gh(repo, match=None, tag=None, name=None, prefer=None):
+    return {"type": "gh", "repo": repo, "match": match, "tag": tag, "name": name, "prefer": prefer}
+
+
+def _page(url, pattern, name=None):
+    """pattern: regex whose whole match is the download link and group 1 is the version."""
+    return {"type": "page", "url": url, "pattern": pattern, "name": name}
+
+
+_DOLPHIN = "https://dolphin-emu.org/download/"
+_DL = r"""(?:https://dl\.dolphin-emu\.org)?/releases/([^/"'\s]+)/dolphin-[^/"'\s]+"""
+_PPSSPP = "https://www.ppsspp.org/download/"
+_PF = r"""(?:https://www\.ppsspp\.org)?/files/(\d+(?:_\d+)+)/"""
+
+# Where each emulator publishes its builds. "missing" explains platforms with no official direct download.
+EMULATORS = [
+    {"id": "azahar", "name": "Azahar", "system": "3DS", "sources": {
+        "linux": _gh("azahar-emu/azahar", r"^azahar\.AppImage$"),
+        "windows": _gh("azahar-emu/azahar", r"^azahar-windows-msvc-[^-]+\.zip$"),
+        "mac": _gh("azahar-emu/azahar", r"^azahar-macos-universal-.*\.zip$"),
+        "android": _gh("azahar-emu/azahar", r"^azahar-android-vanilla-.*\.apk$")}},
+    {"id": "melonds", "name": "melonDS", "system": "DS", "sources": {
+        "linux": _gh("melonDS-emu/melonDS", r"-appimage-x86_64\.zip$"),
+        "windows": _gh("melonDS-emu/melonDS", r"-windows-x86_64\.zip$"),
+        "mac": _gh("melonDS-emu/melonDS", r"-macOS-universal\.zip$"),
+        "android": _gh("rafaelvcaetano/melonDS-android", r"\.apk$", name="melonDS Android")}},
+    {"id": "duckstation", "name": "DuckStation", "system": "PS1", "sources": {
+        "linux": _gh("stenzek/duckstation", r"^DuckStation-x64\.AppImage$", tag="latest"),
+        "windows": _gh("stenzek/duckstation", r"^duckstation-windows-x64-release\.zip$", tag="latest"),
+        "mac": _gh("stenzek/duckstation", r"^duckstation-mac-release\.zip$", tag="latest")},
+     "missing": {"android": "Only on the Google Play Store"}},
+    {"id": "mgba", "name": "mGBA", "system": "GBA, GB, GBC", "sources": {
+        "linux": _gh("mgba-emu/mgba", r"(?i)-appimage-x64\.appimage$"),
+        "windows": _gh("mgba-emu/mgba", r"-win64\.7z$"),
+        "mac": _gh("mgba-emu/mgba", r"-macos\.dmg$")},
+     "missing": {"android": "No official Android version (RetroArch's mGBA core covers it)"}},
+    {"id": "dolphin", "name": "Dolphin", "system": "GameCube, Wii", "sources": {
+        "linux": _page(_DOLPHIN, _DL + r"-x64\.AppImage"),
+        "windows": _page(_DOLPHIN, _DL + r"-x64\.7z"),
+        "mac": _page(_DOLPHIN, _DL + r"-universal\.dmg"),
+        "android": _page(_DOLPHIN, r"""(?:https://dl\.dolphin-emu\.org)?/releases/([^/"'\s]+)/dolphin-[^/"'\s-]+\.apk""")}},
+    {"id": "mupen64", "name": "Mupen64", "system": "N64", "sources": {
+        "linux": _gh("Rosalie241/RMG", r"(?i)\.appimage$", name="RMG"),
+        "windows": _gh("Rosalie241/RMG", r"(?i)portable.*\.zip$|\.zip$", name="RMG")},
+     "missing": {"mac": "No macOS version",
+                 "android": "Only on the Google Play Store (RetroArch's Mupen64Plus core covers it)"}},
+    {"id": "pcsx2", "name": "PCSX2 / ARMSX2", "system": "PS2", "sources": {
+        "linux": _gh("PCSX2/pcsx2", r"-linux-appimage-x64-Qt\.AppImage$", name="PCSX2"),
+        "windows": _gh("PCSX2/pcsx2", r"-windows-x64-Qt\.7z$", name="PCSX2"),
+        "mac": _gh("PCSX2/pcsx2", r"-macos-Qt\.tar\.xz$", name="PCSX2"),
+        "android": _gh("ARMSX2/ARMSX2", r"^(?!.*legacy).*\.apk$", name="ARMSX2", prefer=r"-a13-")}},
+    {"id": "rpcs3", "name": "RPCS3 / ARMSX3", "system": "PS3", "sources": {
+        "linux": _gh("RPCS3/rpcs3-binaries-linux", None, name="RPCS3"),
+        "windows": _gh("RPCS3/rpcs3-binaries-win", r"\.7z$", name="RPCS3"),
+        "mac": _gh("RPCS3/rpcs3-binaries-mac", None, name="RPCS3"),
+        "android": _gh("ARMSX2/ARMSX3", r"\.apk$", name="ARMSX3")}},
+    {"id": "shadps4", "name": "shadPS4", "system": "PS4", "sources": {
+        "linux": _gh("shadps4-emu/shadPS4", r"^shadps4-linux-sdl-.*\.zip$"),
+        "windows": _gh("shadps4-emu/shadPS4", r"^shadps4-win64-sdl-.*\.zip$"),
+        "mac": _gh("shadps4-emu/shadPS4", r"^shadps4-macos-sdl-.*\.zip$")},
+     "missing": {"android": "No Android version"}},
+    {"id": "kytyps5", "name": "KytyPS5", "system": "PS5", "sources": {
+        "linux": _gh("KytyPS5/KytyPS5", r"-Linux-x86_64\.tar\.gz$"),
+        "windows": _gh("KytyPS5/KytyPS5", r"-Windows-x64\.zip$"),
+        "mac": _gh("KytyPS5/KytyPS5", r"(?i)-mac(os)?[^/]*\.(zip|dmg|tar\.gz)$")},
+     "missing": {"android": "No Android version"}},
+    {"id": "ppsspp", "name": "PPSSPP", "system": "PSP", "sources": {
+        "linux": _gh("hrydgard/ppsspp", r"(?i)\.appimage$"),
+        "windows": _page(_PPSSPP, _PF + r"ppsspp_win\.zip"),
+        "mac": _page(_PPSSPP, _PF + r"PPSSPP_macOS\.dmg"),
+        "android": _page(_PPSSPP, _PF + r"ppsspp\.apk")}},
+    {"id": "eden", "name": "Eden", "system": "Switch", "sources": {
+        "linux": _gh("eden-emulator/Releases", None),
+        "windows": _gh("eden-emulator/Releases", None),
+        "mac": _gh("eden-emulator/Releases", None),
+        "android": _gh("eden-emulator/Releases", None)}},
+    {"id": "retroarch", "name": "RetroArch", "system": "Multi-system", "sources": {
+        "linux": {"type": "retroarch", "paths": ["linux/x86_64/RetroArch.7z"]},
+        "windows": {"type": "retroarch", "paths": ["windows/x86_64/RetroArch.7z"]},
+        "mac": {"type": "retroarch", "paths": ["apple/osx/universal/RetroArch_Metal.dmg",
+                                                "apple/osx/universal/RetroArch.dmg"]},
+        "android": {"type": "retroarch", "paths": ["android/RetroArch_aarch64.apk", "android/RetroArch.apk"]}}},
+]
+EMU_BY_ID = {e["id"]: e for e in EMULATORS}
+
+# Used when an emulator doesn't name its files predictably: skip symbols, sources and other CPU types.
+_SKIP = re.compile(r"(?i)(symbols|debug|\.pdb|sha\d*sum|\.sha\d+$|\.sig$|\.asc$|\.zsync$|source|\.aab$|\.flatpak$|\.dockerimage$|libretro)")
+_EXT = {"linux": r"(?i)\.(appimage|tar\.gz|tar\.xz|zip|7z)$", "windows": r"(?i)\.(zip|7z|exe)$",
+        "mac": r"(?i)\.(dmg|zip|tar\.gz|tar\.xz|7z)$", "android": r"(?i)\.apk$"}
+_WORDS = {"linux": r"(?i)(linux|appimage|ubuntu)", "windows": r"(?i)(win|msvc|mingw|msys)",
+          "mac": r"(?i)(mac|osx|darwin|apple)", "android": r"(?i)(android|\.apk$)"}
+_BADARCH = {"linux": r"(?i)(aarch64|arm64|armhf|armv7)", "windows": r"(?i)(arm64|aarch64|win32|32bit|x86(?!_64))",
+            "mac": r"(?!)", "android": r"(?i)(x86|legacy|genshin|chromeos|optimized)"}
+
+
+def pick_asset(assets, plat, match=None, prefer=None):
+    """Choose this platform's file from a release's assets (list of dicts with 'name')."""
+    best, best_score = None, -99
+    for a in assets:
+        n = a["name"]
+        if _SKIP.search(n) or not re.search(_EXT[plat], n):
+            continue
+        if match:
+            if not re.search(match, n):
+                continue
+            score = 10
+        else:
+            if not re.search(_WORDS[plat], n) or re.search(_BADARCH[plat], n):
+                continue
+            score = 0
+        low = n.lower()
+        score += 5 if prefer and re.search(prefer, n) else 0
+        score += 2 if plat == "linux" and low.endswith(".appimage") else 0
+        score += 1 if re.search(r"(x86_64|amd64|x64)", low) else 0
+        score += 1 if plat == "mac" and ("universal" in low or low.endswith(".dmg")) else 0
+        score += 1 if plat == "android" and "standard" in low else 0
+        score += 1 if plat == "windows" and ("portable" in low or "msvc" in low) else 0
+        score -= 3 if plat == "windows" and re.search(r"(installer|setup)", low) else 0
+        score -= 1 if re.search(r"(v3|zen\d|avx512|pgo)", low) else 0
+        if score > best_score:
+            best, best_score = a, score
+    return best
+
+
+def _clean_version(tag, rel_name, repo):
+    v = (tag or "").strip()
+    if v.startswith("build-") and rel_name:
+        v = rel_name.strip()
+    base = repo.split("/")[1]
+    for prefix in (base + "-", base + " ", "v.", "v", "V"):
+        if v.startswith(prefix) and len(v) > len(prefix) and (v[len(prefix)].isdigit()):
+            v = v[len(prefix):]
+            break
+    return v
+
+
+def resolve_source(src, plat):
+    """Ask where the newest build is. Returns {version, url, filename, size} or None if none is published."""
+    t = src["type"]
+    if t == "gh":
+        path = "/repos/%s/releases/%s" % (src["repo"], ("tags/" + src["tag"]) if src.get("tag") else "latest")
+        try:
+            rel = http_json(GH_API + path, retries=2)
+        except urllib.error.HTTPError as e:
+            if e.code in (403, 429):
+                raise RuntimeError("GitHub is limiting requests right now; it will retry next time")
+            if e.code == 404:
+                raise RuntimeError("no releases found at github.com/%s" % src["repo"])
+            raise
+        a = pick_asset(rel.get("assets") or [], plat, src.get("match"), src.get("prefer"))
+        if not a:
+            return None
+        tag = rel.get("tag_name", "")
+        if tag.lower() in ("latest", "preview", "nightly", "continuous") or not tag:
+            version = (a.get("updated_at") or rel.get("published_at") or "")[:10]
+        else:
+            version = _clean_version(tag, rel.get("name"), src["repo"])
+        return {"version": version, "url": a["browser_download_url"], "filename": a["name"], "size": a.get("size") or 0}
+    if t == "page":
+        text = http_text(src["url"])
+        m = re.search(src["pattern"], text)
+        if not m:
+            return None
+        url = urllib.parse.urljoin(src["url"], m.group(0))
+        return {"version": m.group(1).replace("_", "."), "url": url,
+                "filename": urllib.parse.unquote(url.rsplit("/", 1)[-1]), "size": 0}
+    if t == "retroarch":
+        listing = http_text(RETROARCH_URL)
+        versions = sorted({tuple(int(x) for x in v.split(".")) for v in re.findall(r'href="(\d+\.\d+\.\d+)/"', listing)})
+        if not versions:
+            raise RuntimeError("couldn't read RetroArch's version list")
+        ver = ".".join(str(x) for x in versions[-1])
+        for p in src["paths"]:
+            url = urllib.parse.urljoin(RETROARCH_URL, ver + "/" + p)
+            if url_exists(url):
+                return {"version": ver, "url": url, "filename": p.rsplit("/", 1)[-1], "size": 0}
+        return None
+    raise RuntimeError("unknown source type " + t)
+
+
+def http_text(url):
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return r.read().decode("utf-8", "replace")
+
+
+def url_exists(url):
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": UA}, method="HEAD")
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status < 400
+    except Exception:
+        return False
+
+
+def _ext(filename):
+    low = filename.lower()
+    for e in (".tar.gz", ".tar.xz"):
+        if low.endswith(e):
+            return filename[-len(e):]
+    return os.path.splitext(filename)[1]
+
+
+def emu_folder(e):
+    return os.path.join(EMU_DIR, clean_title(e["name"].replace(" / ", " - ") + " (" + e["system"] + ")"))
+
+
+def emu_file_name(e, plat, version, filename):
+    who = e["sources"][plat].get("name") or e["name"].split(" / ")[0]
+    return clean_title("%s %s %s" % (who, version, EMU_LABEL[plat])) + _ext(filename)
+
+
+def get_emu_state():
+    return load_json(EMU_STATE_FILE, {"items": {}, "last_result": None, "last_check": ""})
+
+
+def emu_selection(settings):
+    """{emulator id: [platforms]}; defaults to every platform each emulator offers."""
+    sel = settings.get("emulators")
+    if sel is None:
+        return {e["id"]: list(e["sources"]) for e in EMULATORS}
+    return {k: [p for p in v if p in EMU_BY_ID.get(k, {}).get("sources", {})] for k, v in sel.items() if k in EMU_BY_ID}
+
+
+def emu_folder_ready():
+    """None if the emulators folder is usable, otherwise a short reason."""
+    if not os.path.isdir(EMU_DIR):
+        return "missing"
+    if IN_CONTAINER and not os.path.ismount(EMU_DIR):
+        return "missing"
+    test = os.path.join(EMU_DIR, ".gad-write-test")
+    try:
+        with open(test, "w") as f:
+            f.write("ok")
+        os.remove(test)
+    except OSError as e:
+        return "Can't write to the emulators folder: %s. Give the apps user Modify permission on it." % (e.strerror or e)
+    return None
+
+
+def update_emulator(e, plat, settings):
+    """Bring one emulator build up to date. Returns 'updated', 'current' or 'none' (nothing published)."""
+    src = e["sources"][plat]
+    info = resolve_source(src, plat)
+    if not info:
+        return "none"
+    folder = emu_folder(e)
+    name = emu_file_name(e, plat, info["version"], info["filename"])
+    final = os.path.join(folder, name)
+    with file_lock:
+        es = get_emu_state()
+        cur = es["items"].get(e["id"], {}).get(plat) or {}
+    old = os.path.join(folder, cur["file"]) if cur.get("file") else ""
+    if (cur.get("version") == info["version"] and old and os.path.exists(old)
+            and (not cur.get("size") or os.path.getsize(old) == cur["size"])):
+        return "current"
+    if not cur and os.path.exists(final):  # already there from before (e.g. records lost)
+        _save_emu_item(e["id"], plat, {"version": info["version"], "file": name, "size": os.path.getsize(final),
+                                       "updated": "found"})
+        log("  %s %s: found %s already in the folder, kept it" % (e["name"], EMU_LABEL[plat], name))
+        return "current"
+
+    need = int(info.get("size") or 0)
+    reserve = int(settings.get("reserve_gb", 0)) * GIB
+    if need and free_bytes(EMU_DIR) < need * 1.02 + reserve:
+        raise SpaceError("Not enough space in the emulators folder for %s (%s) plus your %d GB reserve. Skipped."
+                         % (name, human(need), settings.get("reserve_gb", 0)))
+    log("  %s %s: downloading %s" % (e["name"], EMU_LABEL[plat], info["version"]))
+    status.update(game="Emulators: %s (%s)" % (e["name"], EMU_LABEL[plat]))
+    work = os.path.join(STAGING_DIR, "emu-%s-%s" % (e["id"], plat))
+    shutil.rmtree(work, ignore_errors=True)
+    try:
+        path = download({"url": info["url"], "name": info["filename"], "os": plat}, work)
+        if path.lower().endswith(".appimage"):
+            os.chmod(path, 0o755)
+        os.makedirs(folder, exist_ok=True)
+        tmp = final + ".partial"
+        shutil.move(path, tmp)
+        if path.lower().endswith(".appimage"):
+            os.chmod(tmp, 0o755)
+        if os.path.exists(final) and settings.get("emu_keep_previous"):
+            _emu_to_previous(folder, final, EMU_LABEL[plat])
+        os.replace(tmp, final)
+        if old and os.path.exists(old) and os.path.abspath(old) != os.path.abspath(final):
+            _emu_to_previous(folder, old, EMU_LABEL[plat]) if settings.get("emu_keep_previous") else os.remove(old)
+    except OSError as err:
+        if is_disk_full(err):
+            raise DiskFullError("disk full while saving " + name)
+        raise
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+        if os.path.exists(final + ".partial"):
+            os.remove(final + ".partial")
+    _save_emu_item(e["id"], plat, {"version": info["version"], "file": name, "size": os.path.getsize(final),
+                                   "updated": datetime.now().strftime("%Y-%m-%d")})
+    log("  Saved " + name)
+    return "updated"
+
+
+def _emu_to_previous(folder, path, label):
+    """Keep only the newest replaced copy per platform in _Previous."""
+    prev = os.path.join(folder, "_Previous")
+    os.makedirs(prev, exist_ok=True)
+    for old in os.listdir(prev):
+        if (" " + label + ".") in old:
+            os.remove(os.path.join(prev, old))
+    shutil.move(path, os.path.join(prev, os.path.basename(path)))
+
+
+def _save_emu_item(eid, plat, data):
+    with file_lock:
+        es = get_emu_state()
+        item = es["items"].setdefault(eid, {})
+        data.update(checked=now_str(), error="", note="")
+        item[plat] = data
+        save_json(EMU_STATE_FILE, es)
+
+
+def _emu_error(eid, plat, msg):
+    with file_lock:
+        es = get_emu_state()
+        item = es["items"].setdefault(eid, {}).setdefault(plat, {})
+        item.update(error=msg[:240], checked=now_str())
+        save_json(EMU_STATE_FILE, es)
+
+
+def _emu_note(eid, plat, msg):
+    with file_lock:
+        es = get_emu_state()
+        item = es["items"].setdefault(eid, {}).setdefault(plat, {})
+        item.update(note=msg, error="", checked=now_str())
+        save_json(EMU_STATE_FILE, es)
+
+
+def _emu_result(level, summary):
+    with file_lock:
+        es = get_emu_state()
+        es["last_result"] = {"level": level, "summary": summary, "when": now_str()}
+        es["last_check"] = now_str()
+        save_json(EMU_STATE_FILE, es)
+
+
+def run_emulators(manual=False):
+    settings = get_settings()
+    if not settings.get("emulators_enabled", True):
+        if manual:
+            log("Emulator updates are turned off in Settings")
+        return
+    sel = emu_selection(settings)
+    jobs = [(EMU_BY_ID[eid], p) for eid, plats in sel.items() for p in plats]
+    if not jobs:
+        return
+    reason = emu_folder_ready()
+    if reason:
+        if manual or reason != "missing":
+            log("Emulators: " + ("the emulators folder isn't set up in the app's YAML yet" if reason == "missing" else reason))
+            _emu_result("bad", "Didn't run: " + ("emulators folder not set up" if reason == "missing" else reason))
+        return
+    if not sync_lock.acquire(blocking=not manual):
+        log("Busy with a sync; emulators will be checked when it finishes")
+        return
+    stop_flag.clear()
+    updated, problems, outcome = 0, 0, None
+    try:
+        status.update(state="running", game="Checking emulators", file="", done=0, total=0,
+                      games_total=len(jobs), games_done=0)
+        log("Checking %d emulator build(s) for updates" % len(jobs))
+        for e, plat in jobs:
+            if stop_flag.is_set():
+                outcome = ("warn", "Stopped by you")
+                break
+            try:
+                r = update_emulator(e, plat, settings)
+                if r == "updated":
+                    updated += 1
+                elif r == "none":
+                    _emu_note(e["id"], plat, "No %s build in the newest release" % EMU_LABEL[plat])
+                    log("  %s %s: no %s build in the newest release" % (e["name"], EMU_LABEL[plat], EMU_LABEL[plat]))
+            except InterruptedError:
+                outcome = ("warn", "Stopped by you")
+                break
+            except DiskFullError as err:
+                _emu_error(e["id"], plat, "Disk full; nothing was kept")
+                outcome = ("bad", "Stopped: disk full (%s)" % err)
+                break
+            except Exception as err:
+                problems += 1
+                _emu_error(e["id"], plat, str(err))
+                log("  %s %s: %s" % (e["name"], EMU_LABEL[plat], err))
+            status["games_done"] += 1
+        done = ("%d updated" % updated) if updated else "all up to date"
+        if outcome:
+            _emu_result(outcome[0], outcome[1] + " · " + done)
+        elif problems:
+            _emu_result("warn", "%d build%s had a problem (see the Emulators card) · %s"
+                        % (problems, "" if problems == 1 else "s", done))
+        else:
+            _emu_result("ok", "OK · " + done)
+        log("Emulator check finished: " + done + (" with %d problem(s)" % problems if problems else ""))
+    finally:
+        try:
+            clean_leftovers()
+        except Exception:
+            pass
+        status.update(state="idle", game="", file="", done=0, total=0)
+        sync_lock.release()
+
+
+def start_emulators():
+    threading.Thread(target=run_emulators, args=(True,), daemon=True).start()
 
 
 # ----------------------------------------------------------------- sync
@@ -1196,13 +1626,21 @@ def start_sync(only=None, force=False):
     threading.Thread(target=run_sync, args=(only, force), daemon=True).start()
 
 
+def run_daily():
+    if signed_in():
+        run_sync()
+    else:
+        log("Skipping the game sync: not signed in to GOG")
+    run_emulators(False)
+
+
 def scheduler():
     while True:
         try:
             s = get_settings()
             now = datetime.now()
             today = now.strftime("%Y-%m-%d")
-            if s["schedule_enabled"] and now.hour == int(s["schedule_hour"]) and signed_in():
+            if s["schedule_enabled"] and now.hour == int(s["schedule_hour"]):
                 with file_lock:
                     st = get_state()
                     due = st.get("last_scheduled") != today
@@ -1211,7 +1649,7 @@ def scheduler():
                         save_json(STATE_FILE, st)
                 if due:
                     log("Scheduled sync")
-                    start_sync()
+                    threading.Thread(target=run_daily, daemon=True).start()
         except Exception as e:
             log("Scheduler error: %s" % e)
         time.sleep(30)
@@ -1377,6 +1815,18 @@ input.tg:focus-visible{box-shadow:0 0 0 3px var(--accsoft)}
 .yr input{width:70px;padding:6px 8px;text-align:center}
 @media(max-width:640px){.game{grid-template-columns:1fr auto auto}.game>div:first-child{grid-column:1/-1}.game .yr{grid-column:1}.tools input{width:100%}.tools{width:100%}}
 .empty{color:var(--dim);text-align:center;padding:26px 10px}
+.emus{display:grid;margin-top:8px}
+.emu{display:grid;grid-template-columns:170px minmax(0,1fr);gap:12px;align-items:center;padding:10px 2px;border-top:1px solid var(--line)}
+.emut b{display:block}.emut small{color:var(--dim);font-size:12.5px}
+.eps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.ep{display:flex;flex-direction:column;gap:1px;padding:7px 9px;border:1px solid var(--line);border-radius:10px;background:var(--card2);cursor:pointer;min-width:0;position:relative}
+.ep input{position:absolute;top:8px;right:8px;accent-color:var(--acc);width:15px;height:15px;margin:0}
+.ep.on{border-color:color-mix(in srgb,var(--acc) 45%,var(--line));background:var(--accsoft)}
+.ep .epn{font-weight:600;font-size:13px}
+.ep small{font-size:11.5px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:16px}
+.ep small.bad{color:var(--bad)}
+.ep.off{opacity:.5;cursor:default;border-style:dashed}
+@media(max-width:640px){.emu{grid-template-columns:1fr}.eps{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:560px){.hero .head>div:first-child{flex-basis:100%}.hero .head form,.hero .head form button{width:100%}.top .pill{display:none}.top .in{padding:10px 14px}.wrap{padding:16px 12px 40px}.card{padding:16px}}
 /* log */
 pre{margin:0;background:#07090d;color:#cfd5e1;border:1px solid var(--line);border-radius:12px;padding:12px 14px;
@@ -1416,6 +1866,7 @@ ICONS = {
     "link": "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7'/><path d='M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7'/></svg>",
     "download": "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M12 3v12'/><path d='m7 10 5 5 5-5'/><path d='M5 21h14'/></svg>",
     "doc": "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z'/><path d='M14 3v6h6M8 13h8M8 17h6'/></svg>",
+    "chip": "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='5' y='5' width='14' height='14' rx='2'/><rect x='9' y='9' width='6' height='6'/><path d='M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3'/></svg>",
     "warn": "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z'/><path d='M12 9v4M12 17h.01'/></svg>",
 }
 
@@ -1444,7 +1895,7 @@ if($('q'))$('q').oninput=lib;
 """
 
 
-def page(body, poll=True, title="GOG Automatic Downloader"):
+def page(body, poll=True, title="Game Archiver"):
     return ("<!doctype html><html lang=en><head><meta charset=utf-8>"
             "<meta name=viewport content='width=device-width,initial-scale=1'>"
             "<meta name=theme-color content='#0b0d12'>"
@@ -1489,7 +1940,7 @@ def render_home(msg=""):
     out = []
     # top bar
     out.append(
-        "<header class=top><div class=in><div class=brand>" + LOGO + "<b>GOG Automatic Downloader</b>"
+        "<header class=top><div class=in><div class=brand>" + LOGO + "<b>Game Archiver</b>"
         "<span class=pill>" + esc(VERSION.replace("-mk", " mk")) + "</span></div><div class=sp></div>"
         "<span id=chip class='chip ok'><i class=dot></i><span id=chiptxt>Idle</span></span>"
         "<div class=user><span class=avatar>" + esc((user[:1] or "?").upper()) + "</span>"
@@ -1500,7 +1951,7 @@ def render_home(msg=""):
     if probs:
         out.append("<div class='alert bad' style='margin-bottom:20px'>" + ICONS["warn"] + "<div><b>Syncing is paused</b><ul>"
                    + "".join("<li>" + esc(p) + "</li>" for p in probs)
-                   + "</ul><p>Fix it in Apps › Installed › gog-automatic-downloader › Edit, then Save. "
+                   + "</ul><p>Fix it in Apps › Installed › (this app) › Edit, then Save. "
                      "Nothing is downloaded until this message is gone.</p></div></div>")
     if auth_status["state"] == "expired" or (auth_status["state"] == "missing" and games):
         out.append("<div class='alert bad' style='margin-bottom:20px'>" + ICONS["warn"] + "<div><b>"
@@ -1573,6 +2024,61 @@ def render_home(msg=""):
         + ("<p class=empty id=nores hidden>No games match.</p>" if rows else
            "<p class=empty>Your library shows up here after the first sync.</p>")
         + "</section>")
+
+    # emulators
+    es = get_emu_state()
+    sel = emu_selection(s)
+    ready = emu_folder_ready()
+    rows = []
+    for e in EMULATORS:
+        cells = []
+        for plat, label in EMU_PLATFORMS:
+            if plat not in e["sources"]:
+                why = (e.get("missing") or {}).get(plat, "Not available")
+                cells.append("<div class='ep off' title='" + esc(why) + "'><span class=epn>" + label + "</span>"
+                             "<small>" + esc(why.split(" (")[0]) + "</small></div>")
+                continue
+            it = (es["items"].get(e["id"]) or {}).get(plat) or {}
+            on = plat in sel.get(e["id"], [])
+            if it.get("error"):
+                info = "<small class=bad title='" + esc(it["error"]) + "'>" + esc(it["error"][:60]) + "</small>"
+            elif it.get("note") and not it.get("version"):
+                info = "<small class=dim title='" + esc(it["note"]) + "'>No build this release</small>"
+            elif it.get("version"):
+                info = "<small title='" + esc(it.get("file", "")) + "'>" + esc(it["version"]) + "</small>"
+            else:
+                info = "<small class=dim>" + ("not downloaded yet" if on else "off") + "</small>"
+            who = e["sources"][plat].get("name")
+            cells.append("<label class='ep" + (" on" if on else "") + "'><input type=checkbox name='e_" + e["id"] + "_" + plat + "'"
+                         + (" checked" if on else "") + "><span class=epn>" + label + "</span>"
+                         + ("<small class=dim>" + esc(who) + "</small>" if who and who not in e["name"].split(" / ")[:1] else "")
+                         + info + "</label>")
+        rows.append("<div class=emu><div class=emut><b>" + esc(e["name"]) + "</b><small>" + esc(e["system"]) + "</small></div>"
+                    "<div class=eps>" + "".join(cells) + "</div></div>")
+    er = es.get("last_result")
+    res_html = ("<div class='result " + esc(er.get("level", "ok")) + "' style='margin:0 0 12px'>"
+                + {"ok": "\u2713", "warn": "!", "bad": "\u2715"}.get(er.get("level"), "")
+                + "<span>Last check " + esc(er.get("when", "")) + ": " + esc(er.get("summary", "")) + "</span></div>") if er else ""
+    if ready == "missing":
+        setup = ("<div class='alert bad' style='margin-bottom:14px'>" + ICONS["warn"] + "<div><b>Emulators folder not set up</b>"
+                 "<p>Add this line under <b>volumes:</b> in the app's YAML (Apps › Installed › Edit), using your folder:</p>"
+                 "<pre style='margin:8px 0 0;max-height:none'>- /mnt/&lt;pool&gt;/&lt;your folder&gt;:/emulators</pre></div></div>")
+    elif ready:
+        setup = "<div class='alert bad' style='margin-bottom:14px'>" + ICONS["warn"] + "<div><b>Can't use the emulators folder</b><p>" + esc(ready) + "</p></div></div>"
+    else:
+        setup = ""
+    out.append(
+        "<section class=card><div class=head><span class=ico>" + ICONS["chip"] + "</span>"
+        "<div><h2>Emulators</h2><p class=sub>Newest official builds, checked daily with the game sync. "
+        "Each emulator gets its own folder; only the latest version is kept.</p></div>"
+        "<form method=post action=emu-check class=tools><button class='ghost sm'" + (" disabled" if ready else "") + ">"
+        + ICONS["sync"] + "Check now</button></form></div>"
+        + setup + res_html +
+        "<form method=post action=emu-settings>"
+        + toggle("emulators_enabled", s.get("emulators_enabled", True), "Keep emulators up to date")
+        + toggle("emu_keep_previous", s.get("emu_keep_previous", False), "Keep last old version", "One copy per platform in _Previous")
+        + "<div class=emus>" + "".join(rows) + "</div>"
+        "<button class='primary' style='margin-top:14px'>Save emulator choices</button></form></section>")
 
     # log
     out.append("<section class=card><details open><summary>Activity log</summary>"
@@ -1666,7 +2172,7 @@ def render_auth(mode, msg=""):
                 "<button class='primary block' style='margin-top:6px'>Create account</button></form>"
                 "<p class=foot>At least 8 characters. This page only appears once.</p>")
     else:
-        body = ("<h1>Sign in</h1><p class=sub>GOG Automatic Downloader</p>" + err +
+        body = ("<h1>Sign in</h1><p class=sub>Game Archiver</p>" + err +
                 "<form method=post action=login>"
                 "<label class=field>Username<input type=text name=username required autofocus autocomplete=username></label>"
                 "<label class=field>Password<input type=password name=password required autocomplete=current-password></label>"
@@ -1676,7 +2182,7 @@ def render_auth(mode, msg=""):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "GOGAutomaticDownloader"
+    server_version = "GameArchiver"
 
     def log_message(self, *a):
         pass
@@ -1800,6 +2306,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.redirect("./", self.session_cookie(new_session()))
             elif path == "/sync":
                 start_sync(form.get("id"), form.get("force") == "1" and bool(form.get("id")))
+            elif path == "/emu-check":
+                start_emulators()
+            elif path == "/emu-settings":
+                s = get_settings()
+                s["emulators_enabled"] = "emulators_enabled" in form
+                s["emu_keep_previous"] = "emu_keep_previous" in form
+                s["emulators"] = {e["id"]: [p for p in e["sources"] if ("e_%s_%s" % (e["id"], p)) in form] for e in EMULATORS}
+                save_json(SETTINGS_FILE, s)
+                log("Emulator choices saved")
             elif path == "/add-notes":
                 threading.Thread(target=run_add_notes, daemon=True).start()
             elif path == "/stop":
@@ -1833,6 +2348,12 @@ class Handler(BaseHTTPRequestHandler):
         self.redirect()
 
 def main():
+    old_log = os.path.join(CONFIG_DIR, "gog-archiver.log")
+    if os.path.exists(old_log) and not os.path.exists(LOG_FILE):
+        try:
+            os.replace(old_log, LOG_FILE)
+        except OSError:
+            pass
     for d in (CONFIG_DIR, STAGING_DIR):
         os.makedirs(d, exist_ok=True)
     # Leftovers from an interrupted run are useless: downloads restart cleanly.
@@ -1852,7 +2373,7 @@ def main():
             log("GOGA_RESET_LOGIN: web account removed. Open the page to create a new one.")
     if os.environ.get("GOGA_PASSWORD"):
         log("Note: GOGA_PASSWORD is no longer used; the page now has its own sign-in. You can remove it from the YAML.")
-    log("GOG Automatic Downloader %s listening on port %d" % (VERSION, PORT))
+    log("Game Archiver %s listening on port %d" % (VERSION, PORT))
     if not has_account():
         log("First run: open the page to create your account")
     if not find_7z():

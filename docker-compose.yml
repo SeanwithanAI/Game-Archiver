@@ -1,32 +1,34 @@
-# GOG Automatic Downloader with Docker (any Linux PC, Raspberry Pi, Synology, Unraid, etc.)
+# Game Archiver with Docker (any Linux PC, Raspberry Pi, Synology, Unraid, etc.)
 #
-#   1. Save this file in a new folder, e.g. ~/gog-downloader/docker-compose.yml
-#   2. Change the games folder path below if you like.
-#   3. In that folder run:   docker compose up -d
+#   1. Save this file in a new folder, e.g. ~/game-archiver/docker-compose.yml
+#   2. Change the games and emulators folder paths below if you like.
+#   3. In that folder run:   mkdir -p games emulators && sudo chown 568:568 games emulators
+#                            docker compose up -d
 #   4. Open http://<this-computer's-ip>:8765 and create your username and password.
 #
 # Update by hand:   docker compose pull && docker compose up -d
 # Or let it update itself: remove the # in front of the "watchtower" section below.
 services:
-  gog-automatic-downloader:
-    image: ghcr.io/seanwithanai/gog-automatic-downloader:latest
-    container_name: gog-automatic-downloader
+  game-archiver:
+    image: ghcr.io/seanwithanai/game-archiver:latest
+    container_name: game-archiver
     restart: unless-stopped
     ports:
       - "8765:8765"                    # change the first 8765 if that port is taken
     environment:
       TZ: America/Chicago              # your time zone
-      # GOGA_RESET_LOGIN: "2026-12-05"   # forgot the password? set any new value, then: docker compose up -d
+      # GOGA_RESET_LOGIN: "2026-12-19"   # forgot the password? set any new value, then: docker compose up -d
     volumes:
-      - gog-config:/config             # settings, GOG sign-in, log
-      - gog-staging:/staging           # temporary downloads
-      - ./games:/archive               # the finished 7z files; run once:  sudo chown 568:568 ./games
+      - game-archiver-config:/config   # settings, sign-ins, log
+      - game-archiver-staging:/staging # temporary downloads
+      - ./games:/archive               # the finished GOG 7z files
+      - ./emulators:/emulators         # emulator downloads (delete this line to skip)
 
   # Optional automatic updates. Checks once a day and updates ONLY this app.
   # (Watchtower needs access to Docker itself, which is what the docker.sock line gives it.)
   # watchtower:
   #   image: nickfedor/watchtower
-  #   container_name: gog-downloader-watchtower
+  #   container_name: game-archiver-watchtower
   #   restart: unless-stopped
   #   environment:
   #     TZ: America/Chicago
@@ -34,8 +36,8 @@ services:
   #     WATCHTOWER_SCHEDULE: "0 0 5 * * *"   # every day at 5:00 AM
   #   volumes:
   #     - /var/run/docker.sock:/var/run/docker.sock
-  #   command: gog-automatic-downloader
+  #   command: game-archiver
 
 volumes:
-  gog-config:
-  gog-staging:
+  game-archiver-config:
+  game-archiver-staging:

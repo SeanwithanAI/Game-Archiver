@@ -1,7 +1,7 @@
-# Builds the GOG Automatic Downloader image and publishes it to GitHub's container registry
+# Builds the Game Archiver image and publishes it to GitHub's container registry
 # every time the app changes on main:
-#   ghcr.io/seanwithanai/gog-automatic-downloader:latest       (always the newest)
-#   ghcr.io/seanwithanai/gog-automatic-downloader:<version>    (e.g. 2026-12-05-mk1, to pin or roll back)
+#   ghcr.io/seanwithanai/game-archiver:latest       (always the newest)
+#   ghcr.io/seanwithanai/game-archiver:<version>    (e.g. 2026-12-05-mk1, to pin or roll back)
 # TrueNAS and Docker see the new "latest" and offer the update.
 name: Publish image
 
@@ -9,7 +9,7 @@ on:
   push:
     branches: [main]
     paths:
-      - gog_archiver.py
+      - game_archiver.py
       - Dockerfile
       - .github/workflows/docker-image.yml
   workflow_dispatch:
@@ -24,10 +24,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Read version from gog_archiver.py
+      - name: Read version from game_archiver.py
         id: v
         run: |
-          v=$(sed -nE 's/^VERSION = "([^"]+)".*/\1/p' gog_archiver.py | tr ' ' '-')
+          v=$(sed -nE 's/^VERSION = "([^"]+)".*/\1/p' game_archiver.py | tr ' ' '-')
           test -n "$v"
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
@@ -46,19 +46,19 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            ghcr.io/seanwithanai/gog-automatic-downloader:latest
-            ghcr.io/seanwithanai/gog-automatic-downloader:${{ steps.v.outputs.version }}
+            ghcr.io/seanwithanai/game-archiver:latest
+            ghcr.io/seanwithanai/game-archiver:${{ steps.v.outputs.version }}
           labels: |
             org.opencontainers.image.version=${{ steps.v.outputs.version }}
 
       - name: Check the image can be downloaded without signing in
         run: |
-          t=$(curl -fsS "https://ghcr.io/token?scope=repository:seanwithanai/gog-automatic-downloader:pull" | jq -r .token)
+          t=$(curl -fsS "https://ghcr.io/token?scope=repository:seanwithanai/game-archiver:pull" | jq -r .token)
           code=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $t" \
             -H "Accept: application/vnd.oci.image.index.v1+json" \
-            https://ghcr.io/v2/seanwithanai/gog-automatic-downloader/manifests/latest)
+            https://ghcr.io/v2/seanwithanai/game-archiver/manifests/latest)
           echo "Anonymous download check: HTTP $code"
           if [ "$code" != "200" ]; then
-            echo "::error::The image is private. On GitHub: your profile > Packages > gog-automatic-downloader > Package settings > Change visibility > Public."
+            echo "::error::The image is private. On GitHub: your profile > Packages > game-archiver > Package settings > Change visibility > Public."
             exit 1
           fi
