@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "2026-12-19-mk3"
+VERSION = "2026-12-20-mk4"
 
 CONFIG_DIR = os.environ.get("GOGA_CONFIG", "/config")
 STAGING_DIR = os.environ.get("GOGA_STAGING", "/staging")
@@ -1050,8 +1050,21 @@ def _page(url, pattern, name=None):
     return {"type": "page", "url": url, "pattern": pattern, "name": name}
 
 
+# Dolphin's website (dolphin-emu.org) and its file listings sit behind a bot challenge that answers scripts with
+# HTTP 403, and it has no GitHub releases. The files themselves on dl.dolphin-emu.org are NOT blocked, so the
+# newest version number is read from the Homebrew cask feed (kept current by Homebrew's own bots) and the
+# official download link is built from it, then checked with a HEAD request before use.
 _DOLPHIN = "https://dolphin-emu.org/download/"
-_DL = r"""(?:https://dl\.dolphin-emu\.org)?/releases/([^/"'\s]+)/dolphin-[^/"'\s]+"""
+_DOLPHIN_DL = "https://dl.dolphin-emu.org/releases/"
+DOLPHIN_VERSION_FEED = os.environ.get("GOGA_DOLPHIN_FEED", "https://formulae.brew.sh/api/cask/dolphin.json")
+_DOLPHIN_VER = re.compile(r"^\d{4}[a-z]?$")
+
+
+def _dolphin(filename):
+    """filename: the file's name with {v} where the version goes."""
+    return {"type": "dolphin", "file": filename}
+
+
 _PPSSPP = "https://www.ppsspp.org/download/"
 _PF = r"""(?:https://www\.ppsspp\.org)?/files/(\d+(?:_\d+)+)/"""
 
@@ -1080,10 +1093,10 @@ EMULATORS = [
         "mac": _gh("mgba-emu/mgba", r"-macos\.dmg$")},
      "missing": {"android": "No official Android version (RetroArch's mGBA core covers it)"}},
     {"id": "dolphin", "name": "Dolphin", "system": "GameCube, Wii", "sources": {
-        "linux": _page(_DOLPHIN, _DL + r"-x64\.AppImage"),
-        "windows": _page(_DOLPHIN, _DL + r"-x64\.7z"),
-        "mac": _page(_DOLPHIN, _DL + r"-universal\.dmg"),
-        "android": _page(_DOLPHIN, r"""(?:https://dl\.dolphin-emu\.org)?/releases/([^/"'\s]+)/dolphin-[^/"'\s-]+\.apk""")}},
+        "linux": _dolphin("dolphin-{v}-x64.AppImage"),
+        "windows": _dolphin("dolphin-{v}-x64.7z"),
+        "mac": _dolphin("dolphin-{v}-universal.dmg"),
+        "android": _dolphin("dolphin-{v}.apk")}},
     {"id": "mupen64", "name": "Mupen64", "system": "N64", "sources": {
         "linux": _gh("Rosalie241/RMG", r"(?i)\.appimage$", name="RMG"),
         "windows": _gh("Rosalie241/RMG", r"(?i)portable.*\.zip$|\.zip$", name="RMG")},
@@ -1215,8 +1228,21 @@ def resolve_source(src, plat):
         else:
             version = _clean_version(tag, rel.get("name"), src["repo"])
         return {"version": version, "url": a["browser_download_url"], "filename": a["name"], "size": a.get("size") or 0}
+    if t == "dolphin":
+        ver = dolphin_version()
+        fname = src["file"].format(v=ver)
+        url = _DOLPHIN_DL + ver + "/" + fname
+        if not url_exists(url):
+            return None  # that version has no build for this platform (yet)
+        return {"version": ver, "url": url, "filename": fname, "size": 0}
     if t == "page":
-        text = http_text(src["url"])
+        try:
+            text = http_text(src["url"])
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                raise RuntimeError("%s blocks automated checks (HTTP %d); it will retry next time"
+                                   % (urllib.parse.urlparse(src["url"]).netloc, e.code))
+            raise
         m = re.search(src["pattern"], text)
         if not m:
             return None
@@ -1235,6 +1261,24 @@ def resolve_source(src, plat):
                 return {"version": ver, "url": url, "filename": p.rsplit("/", 1)[-1], "size": 0}
         return None
     raise RuntimeError("unknown source type " + t)
+
+
+_dolphin_cache = {"when": 0.0, "ver": ""}
+
+
+def dolphin_version():
+    """Newest Dolphin release (like 2609b). Cached for 10 minutes so the four platforms share one lookup."""
+    if _dolphin_cache["ver"] and time.time() - _dolphin_cache["when"] < 600:
+        return _dolphin_cache["ver"]
+    try:
+        ver = str(http_json(DOLPHIN_VERSION_FEED, retries=2).get("version") or "").strip()
+    except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError) as e:
+        raise RuntimeError("Dolphin's website blocks automated checks and the backup version feed "
+                           "couldn't be read (%s); it will retry next time" % (getattr(e, "reason", None) or e))
+    if not _DOLPHIN_VER.match(ver):
+        raise RuntimeError("Dolphin's version feed returned something unexpected (%r); it will retry next time" % ver[:20])
+    _dolphin_cache.update(when=time.time(), ver=ver)
+    return ver
 
 
 def try_chmod(path, mode):

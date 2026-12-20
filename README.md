@@ -6,7 +6,7 @@
 
 **Self-hosted backups of your GOG library as clean 7z files, plus always up-to-date emulators, on TrueNAS or Docker**
 
-![Version](https://img.shields.io/badge/version-2026--12--19%20mk3-a96cf0)
+![Version](https://img.shields.io/badge/version-2026--12--20%20mk4-a96cf0)
 ![Python](https://img.shields.io/badge/python-3.13%20·%20stdlib%20only-3776AB)
 ![TrueNAS SCALE](https://img.shields.io/badge/TrueNAS%20SCALE-24.10%2B-0095D5)
 ![Docker](https://img.shields.io/badge/docker-ghcr.io%2Fseanwithanai%2Fgame--archiver-2496ED)
@@ -103,7 +103,7 @@ It's a single Python file using only the Python standard library, plus 7-Zip. It
 
   Where there's no official direct download (–), RetroArch's cores usually cover that system.
 - **Dual-screen builds** for Android handhelds with a second screen (AYN Thor, AYANEO Pocket DS and similar) are saved next to the regular ones as `Name Version Android Dual Screen.apk`. They're community forks: WatermelonDS (melonDS), Eden Duo (Eden) and SapphireRhodonite's Cemu. Azahar's regular Android build already handles both screens, so it isn't downloaded twice. Dual-screen builds are on by default; Cemu's regular builds are off until you tick them.
-- **Straight from the source.** Builds come from each project's GitHub releases or website (dolphin-emu.org, ppsspp.org, buildbot.libretro.com, and git.eden-emu.dev for Eden, whose GitHub releases were taken down). Release builds, not nightlies, except DuckStation, whose rolling release is its official download.
+- **Straight from the source.** Builds come from each project's GitHub releases or website (dl.dolphin-emu.org, ppsspp.org, buildbot.libretro.com, and git.eden-emu.dev for Eden, whose GitHub releases were taken down). Release builds, not nightlies, except DuckStation, whose rolling release is its official download.
 - **Clean names, one folder each.** `Name Version Platform.ext`, so you can see what you have at a glance. Linux AppImages are saved ready to run.
 - **Only the latest kept.** A new version replaces the old one once it's fully downloaded. Turn on **Keep last old version** to keep one previous copy per platform in `_Previous`.
 - **Same safety checks as the games:** room check and free-space reserve, nothing half-downloaded left behind, and a clear message if the emulators folder isn't connected or writable.
@@ -237,6 +237,7 @@ Snapshot the **`config`** dataset: it holds your settings, the web account, the 
 | **Emulators folder not set up** on the Emulators card | Add `"/mnt/<pool>/<your folder>:/emulators"` under `volumes:` in the app's YAML (**Edit**, then **Save**). |
 | An emulator shows a red error | Hover it to see why. **GitHub is limiting requests** fixes itself by the next check. **No releases found** means the project moved; open an issue. |
 | A dual-screen fork won't install over the regular app | Some forks use the same Android app ID as the regular emulator, so Android treats them as the same app. Uninstall the regular one first (back up its saves), or keep only one of them. |
+| Dolphin shows **HTTP Error 403: Forbidden** | Fixed in 2026-12-20 mk4: update the app. dolphin-emu.org blocks scripts; newer versions get the version number from Homebrew's feed instead. |
 | Every emulator shows **[Errno 1] Operation not permitted** | Fixed in 2026-12-19 mk3: update the app. Older versions tried to copy file permissions onto SMB shares that use ACLs, which TrueNAS refuses. |
 | An emulator says **No build this release** | That project didn't publish a file for that platform in its newest release. It's picked up automatically when it does. |
 | A Linux `.sh` installer says **Permission denied** | Run `chmod +x "<installer>.sh"` first, or start it with `bash "<installer>.sh"`. The game's `README - Install and saves.txt` has the exact commands, plus how to unpack the game without the installer. |
@@ -265,6 +266,7 @@ docs/                logo and README screenshots
 
 | Version | Notes |
 |---|---|
+| **2026-12-20 mk4** | **Dolphin works again.** Dolphin's website now answers scripts with *HTTP 403: Forbidden* (a bot challenge). The download files on dl.dolphin-emu.org aren't blocked, so the app reads the newest version number from Homebrew's public cask feed, builds the official download link and checks it exists before downloading. Any site that blocks the check now shows a short plain message instead of a raw HTTP error. |
 | **2026-12-19 mk3** | **Emulator fixes.** Downloads into SMB shares that use ACLs no longer fail with *Operation not permitted* (files are copied without trying to change their permissions). Eden now downloads from its own server, git.eden-emu.dev, since its GitHub releases were taken down (HTTP 451). RetroArch's version list is read correctly again. A taken-down GitHub project now shows a clear message. |
 | **2026-12-19 mk2** | **Dual-screen emulators.** New **Dual** column on the Emulators card for Android handhelds with two screens, like the AYN Thor: WatermelonDS (melonDS), Eden Duo (Eden) and Cemu with the Wii U GamePad on the second screen, saved as `… Android Dual Screen.apk`. New emulator: **Cemu** (Wii U). Dual-screen builds start switched on; Cemu's other builds start off. |
 | **2026-12-19 mk1** | **Clear errors instead of a blank page.** If the config folder can't be written to (for example after a reinstall whose YAML points at a folder that doesn't exist yet), the first-visit page now says so before you create an account, and any other page error shows a readable message instead of "didn't send any data". |
