@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "2026-12-20-mk4"
+VERSION = "2026-12-22"
 
 CONFIG_DIR = os.environ.get("GOGA_CONFIG", "/config")
 STAGING_DIR = os.environ.get("GOGA_STAGING", "/staging")
@@ -1342,6 +1342,201 @@ def emu_selection(settings):
     return out
 
 
+# ----------------------------------------------------------------- your own emulators and suggestions
+# Emulators you add are saved in settings.json under "custom_emulators" and merged into EMULATORS at start-up
+# and after each add/remove. Only GitHub releases are supported. Every add is tested against the newest
+# release for each ticked platform, and nothing is saved unless every one of them has a matching file.
+BUILTIN_EMULATORS = list(EMULATORS)
+CUSTOM_KEY = "custom_emulators"
+EMU_ADD_PLATS = ("linux", "windows", "mac", "android")
+_EMU_REPO = re.compile(r"^[A-Za-z0-9_.-]{1,39}/[A-Za-z0-9_.-]{1,100}$")
+emu_flash = {}  # one-time message for the Emulators card: {"level": ..., "text": ...}
+
+# Suggested on the Emulators card. Each was checked against its newest GitHub release.
+# "match" maps each platform to a file-name pattern (None = let the app pick the file).
+SUGGESTED_EMULATORS = [
+    {"id": "vita3k", "name": "Vita3K", "system": "PS Vita", "repo": "Vita3K/Vita3K",
+     "match": {"linux": r"^Vita3K-x86_64\.AppImage$", "mac": r"^macos-latest\.dmg$",
+               "android": r"^android-latest\.apk$"}},
+    {"id": "flycast", "name": "Flycast", "system": "Dreamcast, Saturn", "repo": "flyinghead/flycast",
+     "match": {"linux": r"^flycast-x86_64-.*\.AppImage$", "windows": r"^flycast-win64-.*\.zip$",
+               "mac": r"^flycast-macOS-.*\.zip$", "android": r"^flycast-[^/]*\.apk$"}},
+    {"id": "xemu", "name": "xemu", "system": "Xbox", "repo": "xemu-project/xemu",
+     "match": {"linux": r"^xemu-[\d.]+-x86_64\.AppImage$", "windows": r"^xemu-[\d.]+-windows-x86_64\.zip$",
+               "mac": r"^xemu-[\d.]+-macos-universal\.zip$"}},
+    {"id": "mesen2", "name": "Mesen2", "system": "NES, SNES, Game Boy", "repo": "SourMesen/Mesen2",
+     "match": {"linux": r"^Mesen_[\d.]+_Linux_x64\.zip$", "windows": r"^Mesen_[\d.]+_Windows\.zip$"}},
+    {"id": "ares", "name": "ares", "system": "Multi-system", "repo": "ares-emulator/ares",
+     "match": {"windows": r"^ares-windows-x64\.zip$", "mac": r"^ares-macos-universal\.zip$"}},
+    {"id": "xenia", "name": "Xenia", "system": "Xbox 360", "repo": "xenia-project/release-builds-windows",
+     "match": {"windows": r"^xenia_master\.zip$"}},
+]
+
+
+def _entry_from_record(r):
+    return {"id": r["id"], "name": r["name"], "system": r["system"], "custom": True,
+            "sources": {p: _gh(r["repo"], m, name=r["name"]) for p, m in r["match"].items()}}
+
+
+def refresh_emulators():
+    """Rebuild EMULATORS in place: the built-in list plus the emulators the user added."""
+    custom, taken = [], {e["id"] for e in BUILTIN_EMULATORS}
+    for r in get_settings().get(CUSTOM_KEY) or []:
+        try:
+            if r["id"] in taken:
+                continue
+            custom.append(_entry_from_record(r))
+            taken.add(r["id"])
+        except (KeyError, TypeError, AttributeError):
+            continue  # skip a damaged entry rather than break the app
+    EMULATORS[:] = BUILTIN_EMULATORS + custom
+    EMU_BY_ID.clear()
+    EMU_BY_ID.update({e["id"]: e for e in EMULATORS})
+
+
+def _check_record(rec):
+    """Ask GitHub for each platform's newest file. Returns (problems, {platform: filename})."""
+    entry = _entry_from_record(rec)
+    problems, found = [], {}
+    for p in rec["match"]:
+        try:
+            info = resolve_source(entry["sources"][p], p)
+        except RuntimeError as e:
+            problems.append("%s: %s" % (EMU_LABEL[p], e))
+            continue
+        except Exception as e:
+            problems.append("%s: couldn't check GitHub (%s)" % (EMU_LABEL[p], getattr(e, "reason", None) or e.__class__.__name__))
+            continue
+        if info:
+            found[p] = info["filename"]
+        else:
+            problems.append("%s: the newest release has no matching file" % EMU_LABEL[p])
+    return problems, found
+
+
+def _save_new(rec):
+    problems, found = _check_record(rec)
+    if problems:
+        raise ValueError("Not added. " + "; ".join(problems) + ".")
+    s = get_settings()
+    s[CUSTOM_KEY] = [r for r in (s.get(CUSTOM_KEY) or []) if r.get("id") != rec["id"]] + [rec]
+    s["emulators"] = dict(s.get("emulators") or {}, **{rec["id"]: list(rec["match"])})
+    known = set(s.get("emu_known") or [])
+    if known:  # only when the list already exists; otherwise the old-settings fallback still applies
+        known |= {"%s:%s" % (rec["id"], p) for p in rec["match"]}
+        s["emu_known"] = sorted(known)
+    save_json(SETTINGS_FILE, s)
+    refresh_emulators()
+    log("Added emulator %s (%s); newest files: %s" % (rec["name"], ", ".join(EMU_LABEL[p] for p in rec["match"]),
+                                                    ", ".join(found.values())))
+    return ("Added %s. Press Check now to download its builds." % rec["name"])
+
+
+def add_emulator(form):
+    """Add a suggested emulator (form has 'catalog') or one typed in by the user. Returns a message."""
+    if form.get("catalog"):
+        g = next((x for x in SUGGESTED_EMULATORS if x["id"] == form["catalog"]), None)
+        if not g:
+            raise ValueError("That suggestion is no longer in the list.")
+        if g["id"] in EMU_BY_ID:
+            raise ValueError("%s is already added." % g["name"])
+        return _save_new({"id": g["id"], "name": g["name"], "system": g["system"], "repo": g["repo"],
+                          "match": dict(g["match"])})
+    name = form.get("name", "").strip()
+    system = form.get("system", "").strip()
+    repo = re.sub(r"\.git$", "", re.sub(r"^https?://github\.com/", "", form.get("repo", "").strip()).strip("/"))
+    pattern = form.get("pattern", "").strip()
+    if not name or len(name) > 40:
+        raise ValueError("Enter a name (up to 40 characters).")
+    if not system or len(system) > 40:
+        raise ValueError("Enter the system it plays, like PS2 or Game Boy (up to 40 characters).")
+    if not _EMU_REPO.match(repo) or repo.startswith("."):
+        raise ValueError("Enter the GitHub project as owner/name, or paste its GitHub link.")
+    plats = [p for p in EMU_ADD_PLATS if ("p_" + p) in form]
+    if not plats:
+        raise ValueError("Tick at least one platform.")
+    if pattern:
+        if len(pattern) > 200:
+            raise ValueError("The file pattern is too long.")
+        try:
+            re.compile(pattern)
+        except re.error:
+            raise ValueError("The file pattern isn't a valid pattern. Fix it or leave it blank to auto-pick.")
+    eid = re.sub(r"[^a-z0-9]+", "", name.lower())[:30]
+    if not eid:
+        raise ValueError("The name needs at least one letter or number.")
+    if eid in EMU_BY_ID:
+        raise ValueError("An emulator called %s is already in the list." % name)
+    return _save_new({"id": eid, "name": name, "system": system, "repo": repo,
+                      "match": {p: (pattern or None) for p in plats}})
+
+
+def remove_emulator(eid):
+    s = get_settings()
+    recs = s.get(CUSTOM_KEY) or []
+    rec = next((r for r in recs if r.get("id") == eid), None)
+    if not rec:
+        raise ValueError("That isn't an emulator you added, so it can't be removed here.")
+    s[CUSTOM_KEY] = [r for r in recs if r is not rec]
+    (s.get("emulators") or {}).pop(eid, None)
+    s["emu_known"] = [k for k in (s.get("emu_known") or []) if k.split(":", 1)[0] != eid]
+    save_json(SETTINGS_FILE, s)
+    refresh_emulators()
+    log("Removed emulator %s" % rec["name"])
+    return ("Removed %s. Its files in the emulators folder were kept; delete that folder yourself if you want them gone."
+            % rec["name"])
+
+
+def render_emu_extras():
+    """Below the emulator list: messages, your added emulators, suggestions, and the add form."""
+    out = []
+    if emu_flash:
+        ok = emu_flash.get("level") == "ok"
+        out.append("<div class='result %s' style='margin:12px 0 0'>%s<span>%s</span></div>"
+                   % ("ok" if ok else "bad", "\u2713" if ok else "\u2715", esc(emu_flash.get("text", ""))))
+        emu_flash.clear()
+    mine = get_settings().get(CUSTOM_KEY) or []
+    if mine:
+        rows = []
+        for r in mine:
+            rows.append("<div class=emu><div class=emut><b>" + esc(r["name"]) + "</b><small>" + esc(r["system"])
+                        + " \u00b7 " + esc(r["repo"]) + " \u00b7 " + esc(", ".join(EMU_LABEL[p] for p in r["match"]))
+                        + "</small></div><form method=post action=emu-remove onsubmit=\"return confirm('Remove this emulator? "
+                        "Its files stay in its folder.')\"><input type=hidden name=id value='" + esc(r["id"])
+                        + "'><button class='ghost sm'>Remove</button></form></div>")
+        out.append("<h3 class=emuh>Emulators you added</h3><div class=emus>" + "".join(rows) + "</div>")
+    have = {str(src.get("repo", "")).lower() for e in EMULATORS for src in e["sources"].values()}
+    sugg = [g for g in SUGGESTED_EMULATORS if g["id"] not in EMU_BY_ID and g["repo"].lower() not in have]
+    if sugg:
+        rows = []
+        for g in sugg:
+            rows.append("<div class=emu><div class=emut><b>" + esc(g["name"]) + "</b><small>" + esc(g["system"])
+                        + " \u00b7 " + esc(g["repo"]) + " \u00b7 " + esc(", ".join(EMU_LABEL[p] for p in g["match"]))
+                        + "</small></div><form method=post action=emu-add><input type=hidden name=catalog value='"
+                        + esc(g["id"]) + "'><button class='ghost sm'>Add</button></form></div>")
+        out.append("<h3 class=emuh>Suggested emulators</h3><p class=sub>Checked against their newest GitHub release. "
+                   "Nothing downloads until you press Check now.</p><div class=emus>" + "".join(rows) + "</div>")
+    plat_boxes = "".join("<label class='ep on'><input type=checkbox name=p_%s checked><span class=epn>%s</span></label>"
+                         % (p, EMU_LABEL[p]) for p in EMU_ADD_PLATS)
+    out.append(
+        "<h3 class=emuh>Add an emulator</h3>"
+        "<p class=sub>For emulators that publish builds on GitHub. Each ticked platform's newest release must have a "
+        "matching file, or nothing is saved. Leave the pattern blank to let the app pick the file.</p>"
+        "<form method=post action=emu-add class=addform>"
+        "<label><span>Name</span><input type=text name=name maxlength=40 required placeholder='Example: Cemu'></label>"
+        "<label><span>System</span><input type=text name=system maxlength=40 required placeholder='Example: Wii U'></label>"
+        "<label><span>GitHub project</span><input type=text name=repo required maxlength=160 "
+        "placeholder='owner/name or the GitHub link'></label>"
+        "<div class=eps>" + plat_boxes + "</div>"
+        "<label><span>File name pattern (optional, applies to every ticked platform)</span>"
+        "<input type=text name=pattern maxlength=200 placeholder='Leave blank to auto-pick'></label>"
+        "<div><button class='ghost sm'>Check and add</button></div></form>")
+    return "".join(out)
+
+
+refresh_emulators()
+
+
 def emu_folder_ready():
     """None if the emulators folder is usable, otherwise a short reason."""
     if not os.path.isdir(EMU_DIR):
@@ -1906,6 +2101,8 @@ input.tg:focus-visible{box-shadow:0 0 0 3px var(--accsoft)}
 .empty{color:var(--dim);text-align:center;padding:26px 10px}
 .emus{display:grid;margin-top:8px}
 .emu{display:grid;grid-template-columns:170px minmax(0,1fr);gap:12px;align-items:center;padding:10px 2px;border-top:1px solid var(--line)}
+.emuh{font-size:15px;margin:20px 0 4px}
+.addform{display:grid;gap:10px;margin-top:8px}.addform label>span{display:block;font-size:12.5px;color:var(--dim);margin-bottom:4px}.addform input[type=text]{width:100%;max-width:420px}.addform .eps{max-width:620px}
 .emut b{display:block}.emut small{color:var(--dim);font-size:12.5px}
 .eps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
 .ep{display:flex;flex-direction:column;gap:1px;padding:7px 9px;border:1px solid var(--line);border-radius:10px;background:var(--card2);cursor:pointer;min-width:0;position:relative}
@@ -2168,7 +2365,8 @@ def render_home(msg=""):
         + toggle("emulators_enabled", s.get("emulators_enabled", True), "Keep emulators up to date")
         + toggle("emu_keep_previous", s.get("emu_keep_previous", False), "Keep last old version", "One copy per platform in _Previous")
         + "<div class=emus>" + "".join(rows) + "</div>"
-        "<button class='primary' style='margin-top:14px'>Save emulator choices</button></form></section>")
+        "<button class='primary' style='margin-top:14px'>Save emulator choices</button></form>"
+        + render_emu_extras() + "</section>")
 
     # log
     out.append("<section class=card><details open><summary>Activity log</summary>"
@@ -2438,6 +2636,13 @@ class Handler(BaseHTTPRequestHandler):
                 s["emu_known"] = sorted("%s:%s" % (e["id"], p) for e in EMULATORS for p in e["sources"])
                 save_json(SETTINGS_FILE, s)
                 log("Emulator choices saved")
+            elif path in ("/emu-add", "/emu-remove"):
+                emu_flash.clear()
+                try:
+                    msg = add_emulator(form) if path == "/emu-add" else remove_emulator(form.get("id", ""))
+                    emu_flash.update(level="ok", text=msg)
+                except ValueError as e:
+                    emu_flash.update(level="bad", text=str(e))
             elif path == "/add-notes":
                 threading.Thread(target=run_add_notes, daemon=True).start()
             elif path == "/stop":

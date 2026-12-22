@@ -6,7 +6,7 @@
 
 **Self-hosted backups of your GOG library as clean 7z files, plus always up-to-date emulators, on TrueNAS or Docker**
 
-![Version](https://img.shields.io/badge/version-2026--12--20%20mk4-a96cf0)
+![Version](https://img.shields.io/badge/version-2026--12--22-a96cf0)
 ![Python](https://img.shields.io/badge/python-3.13%20·%20stdlib%20only-3776AB)
 ![TrueNAS SCALE](https://img.shields.io/badge/TrueNAS%20SCALE-24.10%2B-0095D5)
 ![Docker](https://img.shields.io/badge/docker-ghcr.io%2Fseanwithanai%2Fgame--archiver-2496ED)
@@ -233,6 +233,7 @@ Snapshot the **`config`** dataset: it holds your settings, the web account, the 
 | Red **Syncing is paused** box | Do what it says. Usually a volume line in the YAML is missing its second half (it must end in `:/archive`, `:/config` or `:/staging`), or the `apps` user can't write to a folder. **Edit** the app, fix it, **Save**. |
 | A game says **Not enough space … Skipped** | Free up space, or lower **Always leave … GB free** in **Settings**. It's retried on the next sync. |
 | Log says **STOPPED: disk full** | A disk filled up mid-download. Partial files were removed. Free up space and sync again. |
+| Emulator add says **no matching file** or **no releases found** | The project doesn't publish a build for that platform under a name the app recognizes. Untick that platform, or type a **File name pattern** (a regular expression that matches the file name). Nothing is saved when a check fails. |
 | A game says **failed its check** | The new 7z was damaged, so it was deleted. It's retried next sync; if it keeps happening, check the pool's health in **Storage**. |
 | **Emulators folder not set up** on the Emulators card | Add `"/mnt/<pool>/<your folder>:/emulators"` under `volumes:` in the app's YAML (**Edit**, then **Save**). |
 | An emulator shows a red error | Hover it to see why. **GitHub is limiting requests** fixes itself by the next check. **No releases found** means the project moved; open an issue. |
@@ -266,6 +267,7 @@ docs/                logo and README screenshots
 
 | Version | Notes |
 |---|---|
+| **2026-12-22** | **Add your own emulators.** On the Emulators card, type a name, system and GitHub project (or paste its link), tick the platforms, and press **Check and add**. Each platform's newest release must have a matching file, or nothing is saved. Remove them later with **Remove**. New **Suggested emulators** list (Vita3K, Flycast, xemu, Mesen2, ares, Xenia); press **Add** to check and add one. Only GitHub releases are supported for your own emulators. |
 | **2026-12-20 mk4** | **Dolphin works again.** Dolphin's website now answers scripts with *HTTP 403: Forbidden* (a bot challenge). The download files on dl.dolphin-emu.org aren't blocked, so the app reads the newest version number from Homebrew's public cask feed, builds the official download link and checks it exists before downloading. Any site that blocks the check now shows a short plain message instead of a raw HTTP error. |
 | **2026-12-19 mk3** | **Emulator fixes.** Downloads into SMB shares that use ACLs no longer fail with *Operation not permitted* (files are copied without trying to change their permissions). Eden now downloads from its own server, git.eden-emu.dev, since its GitHub releases were taken down (HTTP 451). RetroArch's version list is read correctly again. A taken-down GitHub project now shows a clear message. |
 | **2026-12-19 mk2** | **Dual-screen emulators.** New **Dual** column on the Emulators card for Android handhelds with two screens, like the AYN Thor: WatermelonDS (melonDS), Eden Duo (Eden) and Cemu with the Wii U GamePad on the second screen, saved as `… Android Dual Screen.apk`. New emulator: **Cemu** (Wii U). Dual-screen builds start switched on; Cemu's other builds start off. |
